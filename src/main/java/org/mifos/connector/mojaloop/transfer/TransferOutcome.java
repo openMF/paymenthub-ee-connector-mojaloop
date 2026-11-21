@@ -40,10 +40,16 @@ public enum TransferOutcome {
     }
 
     /**
-     * Maps an FSPIOP {@code PUT /transfers/{id}/error}. The callback route keeps no state, so an error answering the
-     * status query can't be told from one answering the prepare; both mean REJECTED (PHEE-476, open question).
+     * Maps an FSPIOP {@code PUT /transfers/{id}/error}.
+     * <ul>
+     * <li>answering the prepare: REJECTED. The switch refused the transfer, and FSPIOP has the payer cancel its
+     * reservation on an error callback.</li>
+     * <li>answering a status query: PENDING. The query failed, which says nothing final about the transfer. Even 3208
+     * "Transfer ID not found" only says the switch didn't find it when it looked; before the transfer's expiry it may
+     * still appear (see TransferQueryTracker).</li>
+     * </ul>
      */
-    public static TransferOutcome fromSwitchError() {
-        return REJECTED;
+    public static TransferOutcome fromSwitchError(boolean answersStatusQuery) {
+        return answersStatusQuery ? PENDING : REJECTED;
     }
 }

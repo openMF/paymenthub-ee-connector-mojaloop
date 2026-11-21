@@ -13,6 +13,9 @@ import org.mifos.connector.common.mojaloop.type.TransferState;
 
 class TransferResponseProcessorTest {
 
+    private static final String ERROR_4001 =
+            "{\"errorInformation\":{\"errorCode\":\"4001\",\"errorDescription\":\"Payer FSP insufficient liquidity\"}}";
+
     private static final String ERROR_3208 =
             "{\"errorInformation\":{\"errorCode\":\"3208\",\"errorDescription\":\"Transfer ID not found\"}}";
 
@@ -36,7 +39,7 @@ class TransferResponseProcessorTest {
 
     @Test
     void committedWithFulfilment() {
-        Map<String, Object> vars = TransferResponseProcessor.variablesFor(answer(TransferState.COMMITTED, "ful"));
+        Map<String, Object> vars = TransferResponseProcessor.variablesFor(answer(TransferState.COMMITTED, "ful"), false);
         assertThat(vars).containsEntry("transferOutcome", "COMMITTED")
                 .containsEntry("switchTransferState", "COMMITTED")
                 .containsEntry("transferState", "COMMITTED")
@@ -45,31 +48,39 @@ class TransferResponseProcessorTest {
 
     @Test
     void committedWithoutFulfilmentKeepsRawStateButIsPending() {
-        Map<String, Object> vars = TransferResponseProcessor.variablesFor(answer(TransferState.COMMITTED, null));
+        Map<String, Object> vars = TransferResponseProcessor.variablesFor(answer(TransferState.COMMITTED, null), false);
         assertThat(vars).containsEntry("transferOutcome", "PENDING")
                 .containsEntry("switchTransferState", "COMMITTED");
     }
 
     @Test
     void aborted() {
-        Map<String, Object> vars = TransferResponseProcessor.variablesFor(answer(TransferState.ABORTED, null));
+        Map<String, Object> vars = TransferResponseProcessor.variablesFor(answer(TransferState.ABORTED, null), false);
         assertThat(vars).containsEntry("transferOutcome", "REJECTED")
                 .containsEntry("switchTransferState", "ABORTED");
     }
 
     @Test
     void receivedAndReserved() {
-        assertThat(TransferResponseProcessor.variablesFor(answer(TransferState.RECEIVED, null)))
+        assertThat(TransferResponseProcessor.variablesFor(answer(TransferState.RECEIVED, null), false))
                 .containsEntry("transferOutcome", "PENDING");
-        assertThat(TransferResponseProcessor.variablesFor(answer(TransferState.RESERVED, null)))
+        assertThat(TransferResponseProcessor.variablesFor(answer(TransferState.RESERVED, null), false))
                 .containsEntry("transferOutcome", "PENDING");
     }
 
     @Test
-    void errorCallbackIsRejectedWithItsErrorInformation() {
-        Map<String, Object> vars = TransferResponseProcessor.variablesFor(error(ERROR_3208));
+    void errorAnsweringThePrepareIsRejectedWithItsErrorInformation() {
+        Map<String, Object> vars = TransferResponseProcessor.variablesFor(error(ERROR_4001), false);
         assertThat(vars).containsEntry("transferOutcome", "REJECTED")
                 .containsEntry("transferFailed", true)
+                .containsEntry("errorInformation", ERROR_4001);
+    }
+
+    @Test
+    void errorAnsweringAStatusQueryIsPending() {
+        // vNext Beta1 answered a query with 3208 just before storing the prepare, which it then held RESERVED
+        Map<String, Object> vars = TransferResponseProcessor.variablesFor(error(ERROR_3208), true);
+        assertThat(vars).containsEntry("transferOutcome", "PENDING")
                 .containsEntry("errorInformation", ERROR_3208);
     }
 }

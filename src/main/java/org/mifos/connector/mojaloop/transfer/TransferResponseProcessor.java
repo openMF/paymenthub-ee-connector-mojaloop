@@ -32,10 +32,13 @@ public class TransferResponseProcessor implements Processor {
     @Autowired(required = false)
     private ZeebeClient zeebeClient;
 
+    @Autowired
+    private TransferQueryTracker queryTracker;
+
     @Override
     public void process(Exchange exchange) {
         String transactionId = exchange.getProperty(CACHED_TRANSACTION_ID, String.class);
-        Map<String, Object> variables = variablesFor(exchange);
+        Map<String, Object> variables = variablesFor(exchange, queryTracker.hasOpenQuery(transactionId));
 
         if(zeebeClient != null) {
             zeebeClient.newPublishMessageCommand()
@@ -49,7 +52,11 @@ public class TransferResponseProcessor implements Processor {
         }
     }
 
-    static Map<String, Object> variablesFor(Exchange exchange) {
+    /**
+     * @param statusQueryOpen whether a status query for this transfer is outstanding, so that an error callback
+     *        answers the query rather than the prepare
+     */
+    static Map<String, Object> variablesFor(Exchange exchange, boolean statusQueryOpen) {
         String transactionId = exchange.getProperty(CACHED_TRANSACTION_ID, String.class);
         Map<String, Object> variables = new HashMap<>();
         Object isPayeeTransferFailed = exchange.getProperty(TRANSFER_FAILED);
@@ -57,8 +64,13 @@ public class TransferResponseProcessor implements Processor {
             String error = exchange.getIn().getBody(String.class);
             variables.put(ERROR_INFORMATION, error);
             variables.put(TRANSFER_FAILED, true);
-            variables.put(TRANSFER_OUTCOME, TransferOutcome.fromSwitchError().name());
-            logger.info("Transfer {} error from the switch, outcome REJECTED: {}", transactionId, error);
+            TransferOutcome outcome = TransferOutcome.fromSwitchError(statusQueryOpen);
+            variables.put(TRANSFER_OUTCOME, outcome.name());
+            if (statusQueryOpen) {
+                logger.warn("Transfer {}: error answering the status query, outcome PENDING (not final): {}", transactionId, error);
+            } else {
+                logger.info("Transfer {}: error from the switch, outcome REJECTED: {}", transactionId, error);
+            }
             return variables;
         }
 

@@ -58,6 +58,9 @@ public class TransferWorkers {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private TransferQueryTracker queryTracker;
+
     @Value(DfspIds.VALUE)
     private List<String> dfspids;
 
@@ -164,6 +167,8 @@ public class TransferWorkers {
                         Exchange exchange = new DefaultExchange(camelContext);
                         Object transactionId = variables.get(TRANSACTION_ID);
                         if (isMojaloopEnabled) {
+                            // before sending: the switch may answer before send() returns
+                            queryTracker.queryStarted((String) transactionId);
                             exchange.setProperty(TRANSACTION_ID, transactionId);
                             // the query's own Date header, not the prepare's
                             exchange.setProperty(ORIGIN_DATE, System.currentTimeMillis());

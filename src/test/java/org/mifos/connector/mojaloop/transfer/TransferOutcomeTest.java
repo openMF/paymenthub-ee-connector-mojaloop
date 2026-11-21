@@ -41,7 +41,12 @@ class TransferOutcomeTest {
     }
 
     @Test
-    void anyErrorIsRejected() {
-        assertThat(TransferOutcome.fromSwitchError()).isEqualTo(TransferOutcome.REJECTED);
+    void errorAnsweringThePrepareIsRejected() {
+        assertThat(TransferOutcome.fromSwitchError(false)).isEqualTo(TransferOutcome.REJECTED);
+    }
+
+    @Test
+    void errorAnsweringAStatusQueryIsPending() {
+        assertThat(TransferOutcome.fromSwitchError(true)).isEqualTo(TransferOutcome.PENDING);
     }
 }
