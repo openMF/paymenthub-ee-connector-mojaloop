@@ -39,17 +39,36 @@ public enum TransferOutcome {
         };
     }
 
+    /** FSPIOP 3208 "Transfer ID not found". */
+    public static final String TRANSFER_ID_NOT_FOUND = "3208";
+
+    /** FSPIOP 3303 "Transfer expired". */
+    public static final String TRANSFER_EXPIRED = "3303";
+
     /**
      * Maps an FSPIOP {@code PUT /transfers/{id}/error}.
      * <ul>
+     * <li>3303 "Transfer expired": REJECTED, whatever it answers. An expired transfer can no longer be committed, and
+     * FSPIOP has the switch roll it back.</li>
      * <li>answering the prepare: REJECTED. The switch refused the transfer, and FSPIOP has the payer cancel its
      * reservation on an error callback.</li>
-     * <li>answering a status query: PENDING. The query failed, which says nothing final about the transfer. Even 3208
-     * "Transfer ID not found" only says the switch didn't find it when it looked; before the transfer's expiry it may
-     * still appear (see TransferQueryTracker).</li>
+     * <li>3208 "Transfer ID not found" answering a query sent after the transfer's expiry: REJECTED. The switch can no
+     * longer commit it, so a transfer it doesn't have will never commit.</li>
+     * <li>any other error answering a status query: PENDING. The query failed, which says nothing final about the
+     * transfer. Before expiry even 3208 only says the switch didn't find it when it looked; on Mojaloop vNext Beta1 a
+     * query was answered 3208 while the prepare was still being stored.</li>
      * </ul>
+     *
+     * @param errorCode the FSPIOP error code, or null if the error body couldn't be read
      */
-    public static TransferOutcome fromSwitchError(boolean answersStatusQuery) {
-        return answersStatusQuery ? PENDING : REJECTED;
+    public static TransferOutcome fromSwitchError(String errorCode, TransferQueryTracker.OpenQuery openQuery) {
+        if (TRANSFER_EXPIRED.equals(errorCode)) {
+            return REJECTED;
+        }
+        return switch (openQuery) {
+            case NONE -> REJECTED;
+            case AFTER_EXPIRY -> TRANSFER_ID_NOT_FOUND.equals(errorCode) ? REJECTED : PENDING;
+            case BEFORE_EXPIRY -> PENDING;
+        };
     }
 }

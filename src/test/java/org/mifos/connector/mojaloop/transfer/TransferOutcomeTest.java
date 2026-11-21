@@ -42,11 +42,11 @@ class TransferOutcomeTest {
 
     @Test
     void errorAnsweringThePrepareIsRejected() {
-        assertThat(TransferOutcome.fromSwitchError(false)).isEqualTo(TransferOutcome.REJECTED);
+        assertThat(TransferOutcome.fromSwitchError("4001", TransferQueryTracker.OpenQuery.NONE)).isEqualTo(TransferOutcome.REJECTED);
     }
 
     @Test
     void errorAnsweringAStatusQueryIsPending() {
-        assertThat(TransferOutcome.fromSwitchError(true)).isEqualTo(TransferOutcome.PENDING);
+        assertThat(TransferOutcome.fromSwitchError("3208", TransferQueryTracker.OpenQuery.BEFORE_EXPIRY)).isEqualTo(TransferOutcome.PENDING);
     }
 }

@@ -118,7 +118,8 @@ public class TransferWorkers {
                     .jobType(WORKER_SEND_TRANSFER_REQUEST + dfspid)
                     .handler((client, job) -> {
                         logger.info("Job '{}' started from process '{}' with key {}", job.getType(), job.getBpmnProcessId(), job.getKey());
-                        // The BPMN owns timeouts and retries (PHEE-476): this worker only submits the prepare.
+                        // The BPMN owns timeouts and retries (PHEE-476): this worker only submits the prepare,
+                        // and tells the BPMN the transfer's expiry and when its final status query is due.
                         Map<String, Object> variables = job.getVariablesAsMap();
                         // PHEE-476: the payer flow no longer resends the prepare, so nothing new reads this count. It is
                         // still kept up to date for instances started on the earlier BPMN, whose resend loop stops on it.
@@ -168,7 +169,8 @@ public class TransferWorkers {
                         Object transactionId = variables.get(TRANSACTION_ID);
                         if (isMojaloopEnabled) {
                             // before sending: the switch may answer before send() returns
-                            queryTracker.queryStarted((String) transactionId);
+                            boolean afterExpiry = expiryPolicy.hasExpired((String) variables.get(TRANSFER_EXPIRATION));
+                            queryTracker.queryStarted((String) transactionId, afterExpiry);
                             exchange.setProperty(TRANSACTION_ID, transactionId);
                             // the query's own Date header, not the prepare's
                             exchange.setProperty(ORIGIN_DATE, System.currentTimeMillis());

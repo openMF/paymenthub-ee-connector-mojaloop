@@ -2,7 +2,9 @@ package org.mifos.connector.mojaloop.transfer;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import org.mifos.connector.common.util.ContextUtil;
@@ -66,6 +68,15 @@ public class TransferExpiryPolicy {
      */
     public LocalDateTime finalQueryAt(LocalDateTime transferExpiration) {
         return transferExpiration.plus(properties.finalQueryGrace());
+    }
+
+    /** True if the transfer's expiry (as {@link #toBpmn} writes it) has passed. */
+    public boolean hasExpired(String bpmnTransferExpiration) {
+        if (bpmnTransferExpiration == null || bpmnTransferExpiration.isBlank()) {
+            return false;
+        }
+        Instant expiry = OffsetDateTime.parse(bpmnTransferExpiration, BPMN_TIME).toInstant();
+        return !clock.instant().isBefore(expiry);
     }
 
     public static String toBpmn(LocalDateTime utc) {

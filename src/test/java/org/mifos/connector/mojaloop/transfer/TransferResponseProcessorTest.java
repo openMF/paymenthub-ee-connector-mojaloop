@@ -16,6 +16,12 @@ class TransferResponseProcessorTest {
     private static final String ERROR_4001 =
             "{\"errorInformation\":{\"errorCode\":\"4001\",\"errorDescription\":\"Payer FSP insufficient liquidity\"}}";
 
+    private static final String ERROR_3303 =
+            "{\"errorInformation\":{\"errorCode\":\"3303\",\"errorDescription\":\"Transfer expired\"}}";
+
+    private static final String ERROR_2001 =
+            "{\"errorInformation\":{\"errorCode\":\"2001\",\"errorDescription\":\"Internal server error\"}}";
+
     private static final String ERROR_3208 =
             "{\"errorInformation\":{\"errorCode\":\"3208\",\"errorDescription\":\"Transfer ID not found\"}}";
 
@@ -39,7 +45,7 @@ class TransferResponseProcessorTest {
 
     @Test
     void committedWithFulfilment() {
-        Map<String, Object> vars = TransferResponseProcessor.variablesFor(answer(TransferState.COMMITTED, "ful"), false);
+        Map<String, Object> vars = TransferResponseProcessor.variablesFor(answer(TransferState.COMMITTED, "ful"), TransferQueryTracker.OpenQuery.NONE);
         assertThat(vars).containsEntry("transferOutcome", "COMMITTED")
                 .containsEntry("switchTransferState", "COMMITTED")
                 .containsEntry("transferState", "COMMITTED")
@@ -48,29 +54,29 @@ class TransferResponseProcessorTest {
 
     @Test
     void committedWithoutFulfilmentKeepsRawStateButIsPending() {
-        Map<String, Object> vars = TransferResponseProcessor.variablesFor(answer(TransferState.COMMITTED, null), false);
+        Map<String, Object> vars = TransferResponseProcessor.variablesFor(answer(TransferState.COMMITTED, null), TransferQueryTracker.OpenQuery.NONE);
         assertThat(vars).containsEntry("transferOutcome", "PENDING")
                 .containsEntry("switchTransferState", "COMMITTED");
     }
 
     @Test
     void aborted() {
-        Map<String, Object> vars = TransferResponseProcessor.variablesFor(answer(TransferState.ABORTED, null), false);
+        Map<String, Object> vars = TransferResponseProcessor.variablesFor(answer(TransferState.ABORTED, null), TransferQueryTracker.OpenQuery.NONE);
         assertThat(vars).containsEntry("transferOutcome", "REJECTED")
                 .containsEntry("switchTransferState", "ABORTED");
     }
 
     @Test
     void receivedAndReserved() {
-        assertThat(TransferResponseProcessor.variablesFor(answer(TransferState.RECEIVED, null), false))
+        assertThat(TransferResponseProcessor.variablesFor(answer(TransferState.RECEIVED, null), TransferQueryTracker.OpenQuery.NONE))
                 .containsEntry("transferOutcome", "PENDING");
-        assertThat(TransferResponseProcessor.variablesFor(answer(TransferState.RESERVED, null), false))
+        assertThat(TransferResponseProcessor.variablesFor(answer(TransferState.RESERVED, null), TransferQueryTracker.OpenQuery.NONE))
                 .containsEntry("transferOutcome", "PENDING");
     }
 
     @Test
     void errorAnsweringThePrepareIsRejectedWithItsErrorInformation() {
-        Map<String, Object> vars = TransferResponseProcessor.variablesFor(error(ERROR_4001), false);
+        Map<String, Object> vars = TransferResponseProcessor.variablesFor(error(ERROR_4001), TransferQueryTracker.OpenQuery.NONE);
         assertThat(vars).containsEntry("transferOutcome", "REJECTED")
                 .containsEntry("transferFailed", true)
                 .containsEntry("errorInformation", ERROR_4001);
@@ -79,8 +85,36 @@ class TransferResponseProcessorTest {
     @Test
     void errorAnsweringAStatusQueryIsPending() {
         // vNext Beta1 answered a query with 3208 just before storing the prepare, which it then held RESERVED
-        Map<String, Object> vars = TransferResponseProcessor.variablesFor(error(ERROR_3208), true);
+        Map<String, Object> vars = TransferResponseProcessor.variablesFor(error(ERROR_3208), TransferQueryTracker.OpenQuery.BEFORE_EXPIRY);
         assertThat(vars).containsEntry("transferOutcome", "PENDING")
                 .containsEntry("errorInformation", ERROR_3208);
+    }
+
+    @Test
+    void notFoundAnsweringAQueryAfterExpiryIsRejected() {
+        // after expiry the switch can no longer commit the transfer, so one it doesn't have never will
+        assertThat(TransferResponseProcessor.variablesFor(error(ERROR_3208), TransferQueryTracker.OpenQuery.AFTER_EXPIRY))
+                .containsEntry("transferOutcome", "REJECTED");
+    }
+
+    @Test
+    void otherErrorsAnsweringAQueryAfterExpiryStayPending() {
+        assertThat(TransferResponseProcessor.variablesFor(error(ERROR_2001), TransferQueryTracker.OpenQuery.AFTER_EXPIRY))
+                .containsEntry("transferOutcome", "PENDING");
+    }
+
+    @Test
+    void transferExpiredIsRejectedWhateverItAnswers() {
+        for (TransferQueryTracker.OpenQuery q : TransferQueryTracker.OpenQuery.values()) {
+            assertThat(TransferResponseProcessor.variablesFor(error(ERROR_3303), q)).as("%s", q)
+                    .containsEntry("transferOutcome", "REJECTED");
+        }
+    }
+
+    @Test
+    void errorCodeIsReadFromTheErrorBody() {
+        assertThat(TransferResponseProcessor.errorCode(ERROR_3208)).isEqualTo("3208");
+        assertThat(TransferResponseProcessor.errorCode("not json")).isNull();
+        assertThat(TransferResponseProcessor.errorCode(null)).isNull();
     }
 }

@@ -35,7 +35,19 @@ public class TransferQueryTracker {
 
     private final Clock clock;
 
-    private final Map<String, Long> openUntilMillis = new ConcurrentHashMap<>();
+    /** What is known about the status query outstanding for a transfer. */
+    public enum OpenQuery {
+        /** No status query outstanding: an error callback answers the prepare. */
+        NONE,
+        /** A query sent before the transfer's expiry: the switch may still commit the transfer. */
+        BEFORE_EXPIRY,
+        /** A query sent after the transfer's expiry: the switch can no longer commit it. */
+        AFTER_EXPIRY
+    }
+
+    private record Entry(long openUntilMillis, boolean afterExpiry) {}
+
+    private final Map<String, Entry> open = new ConcurrentHashMap<>();
 
     private ScheduledExecutorService sweeper;
 
@@ -66,35 +78,40 @@ public class TransferQueryTracker {
         }
     }
 
-    /** Called when a status query is sent. */
-    public void queryStarted(String transactionId) {
+    /**
+     * Called when a status query is sent.
+     *
+     * @param afterExpiry
+     *            whether the transfer's expiry had passed when the query was sent
+     */
+    public void queryStarted(String transactionId, boolean afterExpiry) {
         if (transactionId != null) {
-            openUntilMillis.put(transactionId, clock.millis() + QUERY_ANSWER_WINDOW.toMillis());
+            open.put(transactionId, new Entry(clock.millis() + QUERY_ANSWER_WINDOW.toMillis(), afterExpiry));
         }
     }
 
-    /** True if a status query for this transfer was sent within the answer window. */
-    public boolean hasOpenQuery(String transactionId) {
+    /** The status query outstanding for this transfer, if one was sent within the answer window. */
+    public OpenQuery openQuery(String transactionId) {
         if (transactionId == null) {
-            return false;
+            return OpenQuery.NONE;
         }
-        Long until = openUntilMillis.get(transactionId);
-        if (until == null) {
-            return false;
+        Entry entry = open.get(transactionId);
+        if (entry == null) {
+            return OpenQuery.NONE;
         }
-        if (until < clock.millis()) {
-            openUntilMillis.remove(transactionId, until);
-            return false;
+        if (entry.openUntilMillis() < clock.millis()) {
+            open.remove(transactionId, entry);
+            return OpenQuery.NONE;
         }
-        return true;
+        return entry.afterExpiry() ? OpenQuery.AFTER_EXPIRY : OpenQuery.BEFORE_EXPIRY;
     }
 
     void evictExpired() {
         long now = clock.millis();
-        openUntilMillis.values().removeIf(until -> until < now);
+        open.values().removeIf(entry -> entry.openUntilMillis() < now);
     }
 
     int size() {
-        return openUntilMillis.size();
+        return open.size();
     }
 }

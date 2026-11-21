@@ -39,12 +39,14 @@ class TransferQueryTrackerTest {
         MutableClock clock = new MutableClock();
         TransferQueryTracker tracker = new TransferQueryTracker(clock);
 
-        tracker.queryStarted("tx-1");
+        tracker.queryStarted("tx-1", false);
+        tracker.queryStarted("tx-2", true);
         clock.advance(Duration.ofSeconds(30));
 
-        assertThat(tracker.hasOpenQuery("tx-1")).isTrue();
-        assertThat(tracker.hasOpenQuery("tx-2")).isFalse();
-        assertThat(tracker.hasOpenQuery(null)).isFalse();
+        assertThat(tracker.openQuery("tx-1")).isEqualTo(TransferQueryTracker.OpenQuery.BEFORE_EXPIRY);
+        assertThat(tracker.openQuery("tx-2")).isEqualTo(TransferQueryTracker.OpenQuery.AFTER_EXPIRY);
+        assertThat(tracker.openQuery("tx-3")).isEqualTo(TransferQueryTracker.OpenQuery.NONE);
+        assertThat(tracker.openQuery(null)).isEqualTo(TransferQueryTracker.OpenQuery.NONE);
     }
 
     @Test
@@ -52,10 +54,10 @@ class TransferQueryTrackerTest {
         MutableClock clock = new MutableClock();
         TransferQueryTracker tracker = new TransferQueryTracker(clock);
 
-        tracker.queryStarted("tx-1");
+        tracker.queryStarted("tx-1", false);
         clock.advance(TransferQueryTracker.QUERY_ANSWER_WINDOW.plusSeconds(1));
 
-        assertThat(tracker.hasOpenQuery("tx-1")).isFalse();
+        assertThat(tracker.openQuery("tx-1")).isEqualTo(TransferQueryTracker.OpenQuery.NONE);
         assertThat(tracker.size()).isZero();
     }
 
@@ -64,14 +66,14 @@ class TransferQueryTrackerTest {
         MutableClock clock = new MutableClock();
         TransferQueryTracker tracker = new TransferQueryTracker(clock);
 
-        tracker.queryStarted("tx-1");
-        tracker.queryStarted("tx-2");
+        tracker.queryStarted("tx-1", false);
+        tracker.queryStarted("tx-2", true);
         clock.advance(Duration.ofMinutes(4));
-        tracker.queryStarted("tx-1");
+        tracker.queryStarted("tx-1", false);
         clock.advance(Duration.ofMinutes(2));
         tracker.evictExpired();
 
-        assertThat(tracker.hasOpenQuery("tx-1")).isTrue();
+        assertThat(tracker.openQuery("tx-1")).isEqualTo(TransferQueryTracker.OpenQuery.BEFORE_EXPIRY);
         assertThat(tracker.size()).isEqualTo(1);
     }
 }

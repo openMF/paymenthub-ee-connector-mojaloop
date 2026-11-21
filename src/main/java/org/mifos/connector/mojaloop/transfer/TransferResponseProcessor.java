@@ -38,7 +38,7 @@ public class TransferResponseProcessor implements Processor {
     @Override
     public void process(Exchange exchange) {
         String transactionId = exchange.getProperty(CACHED_TRANSACTION_ID, String.class);
-        Map<String, Object> variables = variablesFor(exchange, queryTracker.hasOpenQuery(transactionId));
+        Map<String, Object> variables = variablesFor(exchange, queryTracker.openQuery(transactionId));
 
         if(zeebeClient != null) {
             zeebeClient.newPublishMessageCommand()
@@ -53,10 +53,25 @@ public class TransferResponseProcessor implements Processor {
     }
 
     /**
-     * @param statusQueryOpen whether a status query for this transfer is outstanding, so that an error callback
-     *        answers the query rather than the prepare
+     * @param openQuery the status query outstanding for this transfer, so that an error callback answering it can be
+     *        told from one answering the prepare
      */
-    static Map<String, Object> variablesFor(Exchange exchange, boolean statusQueryOpen) {
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** The FSPIOP error code in a {@code {"errorInformation":{"errorCode":...}}} body, or null. */
+    static String errorCode(String errorBody) {
+        if (errorBody == null) {
+            return null;
+        }
+        try {
+            String code = JSON.readTree(errorBody).path("errorInformation").path("errorCode").asText(null);
+            return code == null || code.isBlank() ? null : code;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static Map<String, Object> variablesFor(Exchange exchange, TransferQueryTracker.OpenQuery openQuery) {
         String transactionId = exchange.getProperty(CACHED_TRANSACTION_ID, String.class);
         Map<String, Object> variables = new HashMap<>();
         Object isPayeeTransferFailed = exchange.getProperty(TRANSFER_FAILED);
@@ -64,13 +79,11 @@ public class TransferResponseProcessor implements Processor {
             String error = exchange.getIn().getBody(String.class);
             variables.put(ERROR_INFORMATION, error);
             variables.put(TRANSFER_FAILED, true);
-            TransferOutcome outcome = TransferOutcome.fromSwitchError(statusQueryOpen);
+            String errorCode = errorCode(error);
+            TransferOutcome outcome = TransferOutcome.fromSwitchError(errorCode, openQuery);
             variables.put(TRANSFER_OUTCOME, outcome.name());
-            if (statusQueryOpen) {
-                logger.warn("Transfer {}: error answering the status query, outcome PENDING (not final): {}", transactionId, error);
-            } else {
-                logger.info("Transfer {}: error from the switch, outcome REJECTED: {}", transactionId, error);
-            }
+            logger.info("Transfer {}: switch error {} (status query: {}), outcome {}: {}", transactionId, errorCode, openQuery,
+                    outcome, error);
             return variables;
         }
 
