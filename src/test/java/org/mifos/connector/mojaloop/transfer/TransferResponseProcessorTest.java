@@ -91,10 +91,11 @@ class TransferResponseProcessorTest {
     }
 
     @Test
-    void notFoundAnsweringAQueryAfterExpiryIsRejected() {
-        // after expiry the switch can no longer commit the transfer, so one it doesn't have never will
+    void notFoundAnsweringAQueryAfterExpiryStaysPending() {
+        // vNext Beta1 reserves, and never aborts, a prepare it processes after its expiry, and may answer a query
+        // about it 3208 while storing it (seen live), so 3208 isn't conclusive even after expiry
         assertThat(TransferResponseProcessor.variablesFor(error(ERROR_3208), TransferQueryTracker.OpenQuery.AFTER_EXPIRY))
-                .containsEntry("transferOutcome", "REJECTED");
+                .containsEntry("transferOutcome", "PENDING");
     }
 
     @Test

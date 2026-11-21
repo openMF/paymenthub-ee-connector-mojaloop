@@ -39,9 +39,6 @@ public enum TransferOutcome {
         };
     }
 
-    /** FSPIOP 3208 "Transfer ID not found". */
-    public static final String TRANSFER_ID_NOT_FOUND = "3208";
-
     /** FSPIOP 3303 "Transfer expired". */
     public static final String TRANSFER_EXPIRED = "3303";
 
@@ -52,11 +49,11 @@ public enum TransferOutcome {
      * FSPIOP has the switch roll it back.</li>
      * <li>answering the prepare: REJECTED. The switch refused the transfer, and FSPIOP has the payer cancel its
      * reservation on an error callback.</li>
-     * <li>3208 "Transfer ID not found" answering a query sent after the transfer's expiry: REJECTED. The switch can no
-     * longer commit it, so a transfer it doesn't have will never commit.</li>
-     * <li>any other error answering a status query: PENDING. The query failed, which says nothing final about the
-     * transfer. Before expiry even 3208 only says the switch didn't find it when it looked; on Mojaloop vNext Beta1 a
-     * query was answered 3208 while the prepare was still being stored.</li>
+     * <li>any other error answering a status query, 3208 "Transfer ID not found" included: PENDING. The query failed,
+     * which says nothing final about the transfer. 3208 only says the switch didn't find it when it looked. On Mojaloop
+     * vNext Beta1 a query was answered 3208 while the prepare was still being stored, and a prepare the switch
+     * processes after its own expiry is reserved and never aborted, so even after expiry 3208 isn't conclusive there.
+     * A switch that rejects expired prepares would make 3208 after expiry final; that could become a setting.</li>
      * </ul>
      *
      * @param errorCode the FSPIOP error code, or null if the error body couldn't be read
@@ -65,10 +62,6 @@ public enum TransferOutcome {
         if (TRANSFER_EXPIRED.equals(errorCode)) {
             return REJECTED;
         }
-        return switch (openQuery) {
-            case NONE -> REJECTED;
-            case AFTER_EXPIRY -> TRANSFER_ID_NOT_FOUND.equals(errorCode) ? REJECTED : PENDING;
-            case BEFORE_EXPIRY -> PENDING;
-        };
+        return openQuery == TransferQueryTracker.OpenQuery.NONE ? REJECTED : PENDING;
     }
 }
