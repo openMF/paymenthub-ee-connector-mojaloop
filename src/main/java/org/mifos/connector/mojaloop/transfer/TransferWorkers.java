@@ -1,5 +1,7 @@
 package org.mifos.connector.mojaloop.transfer;
 
+import org.mifos.connector.mojaloop.config.DfspIds;
+
 import io.camunda.zeebe.client.ZeebeClient;
 import org.apache.camel.CamelContext;
 import org.apache.camel.Exchange;
@@ -55,7 +57,7 @@ public class TransferWorkers {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @Value("#{'${dfspids}'.split(',')}")
+    @Value(DfspIds.VALUE)
     private List<String> dfspids;
 
     private final int workerMaxJobs;

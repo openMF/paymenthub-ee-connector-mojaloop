@@ -76,4 +76,16 @@ class PartyLookupCorrelationCacheTest {
         assertThat(cache.resolveCallback(null, "MSISDN", "123")).containsExactlyInAnyOrder("tx-green", "tx-blue");
         assertThat(cache.resolveCallback("bluebank", "MSISDN", "999")).containsExactly("tx-other");
     }
+
+    /** A lookup that failed after its entry went stale and was replaced mustn't release the lookup that replaced it. */
+    @Test
+    void aFailedLookupReleasesOnlyItsOwnEntry() {
+        PartyLookupCorrelationCache cache = cache(0);
+        String key = PartyLookupCorrelationCache.key("greenbank", "MSISDN", "123");
+        Object first = cache.register(key, "tx-1").entry();
+        Object second = cache.register(key, "tx-2").entry();
+
+        assertThat(cache.releaseFailed(key, first)).isEmpty();
+        assertThat(cache.releaseFailed(key, second)).containsExactly("tx-2");
+    }
 }

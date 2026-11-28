@@ -207,7 +207,10 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
                     String waiterKey = PartyLookupCorrelationCache.key(payerFspId, String.valueOf(requestedParty.getPartyIdType()),
                             requestedParty.getPartyIdentifier());
                     e.setProperty(PARTY_LOOKUP_WAITER_KEY, waiterKey);
-                    boolean isFirstWaiter = partyLookupCorrelationCache.registerWaiter(waiterKey, e.getProperty(TRANSACTION_ID, String.class));
+                    PartyLookupCorrelationCache.Registration registration = partyLookupCorrelationCache.register(waiterKey,
+                            e.getProperty(TRANSACTION_ID, String.class));
+                    e.setProperty(PARTY_LOOKUP_WAITER_ENTRY, registration.entry());
+                    boolean isFirstWaiter = registration.first();
                     e.setProperty(PARTY_LOOKUP_ALREADY_PENDING, !isFirstWaiter);
                 })
                 .choice()

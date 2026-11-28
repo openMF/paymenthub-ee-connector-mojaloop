@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -69,6 +70,17 @@ public class PartyLookupCorrelationCache {
      *         outbound lookup; false if a lookup is already in flight for it.
      */
     public synchronized boolean registerWaiter(String partyId, String transactionId) {
+        return register(partyId, transactionId).first();
+    }
+
+    /**
+     * What {@link #registerWaiter} did: whether this caller sends the lookup, and the entry it joined, which
+     * {@link #releaseFailed} needs.
+     */
+    public record Registration(boolean first, Object entry) {
+    }
+
+    public synchronized Registration register(String partyId, String transactionId) {
         PendingLookup pending = waitersByPartyId.get(partyId);
         if (pending != null && isStale(pending)) {
             logAbandoned(partyId, pending, "a new lookup for the same identifier arrived");
@@ -80,7 +92,19 @@ public class PartyLookupCorrelationCache {
         }
         boolean isFirstWaiter = pending.transactionIds.isEmpty();
         pending.transactionIds.add(transactionId);
-        return isFirstWaiter;
+        return new Registration(isFirstWaiter, pending);
+    }
+
+    /**
+     * The lookup this entry stood for couldn't be sent: removes the entry, so the next lookup goes out, and returns its
+     * waiting transactions. Only if it's still the current entry for the key: a lookup that failed after its entry had
+     * gone stale and been replaced mustn't release, or fail, the lookup that replaced it.
+     */
+    public synchronized List<String> releaseFailed(String partyId, Object entry) {
+        if (entry == null || waitersByPartyId.get(partyId) != entry) {
+            return List.of();
+        }
+        return List.copyOf(waitersByPartyId.remove(partyId).transactionIds);
     }
 
     public synchronized List<String> resolveWaiters(String partyId) {
@@ -101,8 +125,11 @@ public class PartyLookupCorrelationCache {
         if (payerFspId != null && !payerFspId.isBlank()) {
             return resolveWaiters(key(payerFspId, partyIdType, partyId));
         }
+        // keyed on the identifier alone, as before PHEE-508: say so, since it merges payers' lookups
+        logger.warn("Party lookup callback for {} {} has no FSPIOP-Destination: resolving every payer's lookup of it", partyIdType,
+                partyId);
         String suffix = "|" + partyIdType + "|" + partyId;
-        List<String> transactionIds = new java.util.ArrayList<>();
+        List<String> transactionIds = new ArrayList<>();
         waitersByPartyId.entrySet().removeIf(entry -> {
             if (entry.getKey().endsWith(suffix)) {
                 transactionIds.addAll(entry.getValue().transactionIds);
