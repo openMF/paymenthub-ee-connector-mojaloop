@@ -1,5 +1,7 @@
 package org.mifos.connector.mojaloop.quote;
 
+import org.mifos.connector.mojaloop.config.DfspIds;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.camunda.zeebe.client.ZeebeClient;
 import org.apache.camel.CamelContext;
@@ -57,7 +59,7 @@ public class QuoteWorkers {
     @Autowired
     private CamelContext camelContext;
 
-    @Value("#{'${dfspids}'.split(',')}")
+    @Value(DfspIds.VALUE)
     private List<String> dfspids;
 
     private final int workerMaxJobs;

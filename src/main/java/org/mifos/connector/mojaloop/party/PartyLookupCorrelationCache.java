@@ -18,7 +18,9 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * The switch's party-lookup callback (PUT /parties/{type}/{id}) carries only the party
- * identifier, not the transaction that requested it. Correlating N outbound requests to N
+ * identifier (and, in FSPIOP-Destination, the payer FSP), not the transaction that requested it.
+ * Waiters are keyed on (payer FSP, identifier type, identifier): keyed on the identifier alone,
+ * lookups from two payer tenants, or for two identifier types, were merged into one (PHEE-508). Correlating N outbound requests to N
  * callbacks by send order breaks if the switch answers out of order or drops one, so instead
  * this coalesces concurrent lookups for the same identifier into a single outbound request
  * and fans its one answer out to every transaction waiting on it.
@@ -84,6 +86,31 @@ public class PartyLookupCorrelationCache {
     public synchronized List<String> resolveWaiters(String partyId) {
         PendingLookup pending = waitersByPartyId.remove(partyId);
         return pending == null ? List.of() : List.copyOf(pending.transactionIds);
+    }
+
+    /** The waiter key for a lookup by {@code payerFspId} of {@code partyIdType}/{@code partyId}. */
+    public static String key(String payerFspId, String partyIdType, String partyId) {
+        return payerFspId + "|" + partyIdType + "|" + partyId;
+    }
+
+    /**
+     * Resolves a callback. With the payer FSP (the callback's FSPIOP-Destination), only that payer's waiters; a callback
+     * without one resolves every payer's waiters for the identifier, which is what keying on the identifier alone did.
+     */
+    public synchronized List<String> resolveCallback(String payerFspId, String partyIdType, String partyId) {
+        if (payerFspId != null && !payerFspId.isBlank()) {
+            return resolveWaiters(key(payerFspId, partyIdType, partyId));
+        }
+        String suffix = "|" + partyIdType + "|" + partyId;
+        List<String> transactionIds = new java.util.ArrayList<>();
+        waitersByPartyId.entrySet().removeIf(entry -> {
+            if (entry.getKey().endsWith(suffix)) {
+                transactionIds.addAll(entry.getValue().transactionIds);
+                return true;
+            }
+            return false;
+        });
+        return List.copyOf(transactionIds);
     }
 
     private synchronized void evictStaleEntries() {

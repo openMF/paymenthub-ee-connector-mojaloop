@@ -21,7 +21,6 @@ import org.mifos.connector.mojaloop.zeebe.ZeebeProcessStarter;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import java.util.List;
-import static org.mifos.connector.common.ams.dto.InteropIdentifierType.MSISDN;
 import static org.mifos.connector.common.mojaloop.type.MojaloopHeaders.FSPIOP_DESTINATION;
 import static org.mifos.connector.common.mojaloop.type.MojaloopHeaders.FSPIOP_SOURCE;
 import static org.mifos.connector.mojaloop.camel.config.CamelProperties.*;
@@ -82,13 +81,15 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
                     .otherwise()
                         .process(e -> {
                             String payeeFsp = e.getIn().getHeader(FSPIOP_DESTINATION.headerName(), String.class);
-                            String tenantId = "bluebank"; // TODO: remove this when we have a proper way to set the tenantId
+                            // the payee's own tenant; it was always "bluebank", whatever the destination (PHEE-508).
+                            // An unknown or missing destination throws, and the error handler answers 400.
+                            String tenantId = partyProperties.getPartyByDfsp(payeeFsp).getTenantId();
                                     zeebeProcessStarter.startZeebeWorkflow(partyLookupFlow.replace("{tenant}", tenantId),
                                             variables -> {
                                                 variables.put(HEADER_DATE, e.getIn().getHeader(HEADER_DATE));
                                                 variables.put(HEADER_TRACEPARENT, e.getIn().getHeader(HEADER_TRACEPARENT));
                                                 variables.put(FSPIOP_SOURCE.headerName(), e.getIn().getHeader(FSPIOP_SOURCE.headerName()));
-                                                variables.put(PAYEE_TENANT_ID, partyProperties.getPartyByDfsp(payeeFsp).getTenantId());
+                                                variables.put(PAYEE_TENANT_ID, tenantId);
                                                 variables.put(PARTY_ID_TYPE, e.getIn().getHeader(PARTY_ID_TYPE));
                                                 variables.put(PARTY_ID, e.getIn().getHeader(PARTY_ID));
                                                 variables.put(TENANT_ID, tenantId);
@@ -107,11 +108,12 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
                 .setHeader(Exchange.HTTP_RESPONSE_CODE, constant(202));
         //@formatter:on
 
-        from("rest:PUT:/switch/parties/" + MSISDN + "/{partyId}")
+        // every identifier type: only MSISDN was routed, so an ACCOUNT_ID or IBAN answer got a 404 and the payer
+        // waited for its timer (PHEE-508)
+        from("rest:PUT:/switch/parties/{" + PARTY_ID_TYPE + "}/{" + PARTY_ID + "}")
                 .setProperty(CLASS_TYPE, constant(PartySwitchResponseDTO.class))
                 .to("direct:body-unmarshling")
-                .process(e -> e.setProperty(RESOLVED_PARTY_LOOKUP_WAITERS,
-                        partyLookupCorrelationCache.resolveWaiters(e.getIn().getHeader(PARTY_ID, String.class))))
+                .process(e -> e.setProperty(RESOLVED_PARTY_LOOKUP_WAITERS, resolveCallback(e)))
                 .to("direct:parties-step4");
 
         from("direct:parties-step4")
@@ -131,11 +133,11 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
                 .setBody(constant(null))
                 .setHeader(Exchange.HTTP_RESPONSE_CODE, constant(200));
 
-        from("rest:PUT:/switch/parties/" + MSISDN + "/{partyId}/error")
+        from("rest:PUT:/switch/parties/{" + PARTY_ID_TYPE + "}/{" + PARTY_ID + "}/error")
                 .log(LoggingLevel.ERROR, "######## SWITCH -> PAYER - parties error")
                 .setProperty(PARTY_LOOKUP_FAILED, constant(true))
                 .process(e -> {
-                    List<String> transactionIds = partyLookupCorrelationCache.resolveWaiters(e.getIn().getHeader(PARTY_ID, String.class));
+                    List<String> transactionIds = resolveCallback(e);
                     for (String transactionId : transactionIds) {
                         e.setProperty(CACHED_TRANSACTION_ID, transactionId);
                         partiesResponseProcessor.process(e);
@@ -197,12 +199,15 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
                     PartyIdInfo requestedParty = e.getProperty(IS_RTP_REQUEST, Boolean.class) ? channelRequest.getPayer().getPartyIdInfo() : channelRequest.getPayee().getPartyIdInfo();
                     e.setProperty(PARTY_ID_TYPE, requestedParty.getPartyIdType());
                     e.setProperty(PARTY_ID, requestedParty.getPartyIdentifier());
-                    e.getIn().setHeader(FSPIOP_SOURCE.headerName(), partyProperties.getPartyByTenant(e.getProperty(TENANT_ID, String.class)).getFspId());
-                    e.getIn().setHeader(FSPIOP_SOURCE.headerName(), "greenbank");
+                    // the payer tenant's own FSP: it was overwritten with "greenbank" (PHEE-508)
+                    String payerFspId = partyProperties.getPartyByTenant(e.getProperty(TENANT_ID, String.class)).getFspId();
+                    e.getIn().setHeader(FSPIOP_SOURCE.headerName(), payerFspId);
                     mojaloopUtil.setPartyHeadersRequest(e);
 
-                    boolean isFirstWaiter = partyLookupCorrelationCache.registerWaiter(
-                            requestedParty.getPartyIdentifier(), e.getProperty(TRANSACTION_ID, String.class));
+                    String waiterKey = PartyLookupCorrelationCache.key(payerFspId, String.valueOf(requestedParty.getPartyIdType()),
+                            requestedParty.getPartyIdentifier());
+                    e.setProperty(PARTY_LOOKUP_WAITER_KEY, waiterKey);
+                    boolean isFirstWaiter = partyLookupCorrelationCache.registerWaiter(waiterKey, e.getProperty(TRANSACTION_ID, String.class));
                     e.setProperty(PARTY_LOOKUP_ALREADY_PENDING, !isFirstWaiter);
                 })
                 .choice()
@@ -215,5 +220,10 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
                         .setProperty(ENDPOINT, simple("/parties/${exchangeProperty." + PARTY_ID_TYPE + "}/${exchangeProperty." + PARTY_ID + "}"))
                         .to("direct:external-api-call")
                 .end();
+    }
+
+    private List<String> resolveCallback(Exchange e) {
+        return partyLookupCorrelationCache.resolveCallback(e.getIn().getHeader(FSPIOP_DESTINATION.headerName(), String.class),
+                e.getIn().getHeader(PARTY_ID_TYPE, String.class), e.getIn().getHeader(PARTY_ID, String.class));
     }
 }

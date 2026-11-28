@@ -1,5 +1,7 @@
 package org.mifos.connector.mojaloop.zeebe;
 
+import org.mifos.connector.mojaloop.config.DfspIds;
+
 import io.camunda.zeebe.client.ZeebeClient;
 import org.mifos.connector.common.mojaloop.type.TransactionRequestState;
 import org.mifos.connector.mojaloop.config.ZeebeProperties;
@@ -46,7 +48,7 @@ public class ZeebeWorkers {
     @Autowired
     private ZeebeClient zeebeClient;
 
-    @Value("#{'${dfspids}'.split(',')}")
+    @Value(DfspIds.VALUE)
     private List<String> dfspids;
 
     private final int workerMaxJobs;
