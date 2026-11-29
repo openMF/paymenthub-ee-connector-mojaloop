@@ -83,7 +83,8 @@ public class MojaloopUtil {
     public void setQuoteHeadersRequest(Exchange e) {
         Map<String, Object> headers = new HashMap<>();
         headers.put(FSPIOP_SOURCE.headerName(), e.getProperty(FSPIOP_SOURCE.headerName()));
-        headers.put(FSPIOP_DESTINATION.headerName(), "bluebank");
+        // the payee's FSP, set by the caller; it was always "bluebank" (PHEE-508)
+        headers.put(FSPIOP_DESTINATION.headerName(), e.getProperty(FSPIOP_DESTINATION.headerName()));
         headers.put(HEADER_CONTENT_TYPE, QUOTES_CONTENT_TYPE.headerValue());
         headers.put(HEADER_ACCEPT, QUOTES_ACCEPT_TYPE.headerValue());
         headers.put(HEADER_HOST, switchQuoteService);

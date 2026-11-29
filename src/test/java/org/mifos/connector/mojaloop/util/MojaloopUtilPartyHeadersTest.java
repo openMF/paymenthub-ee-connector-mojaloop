@@ -42,4 +42,17 @@ class MojaloopUtilPartyHeadersTest {
 
         assertThat(exchange.getIn().getHeader(FSPIOP_SOURCE.headerName())).isEqualTo("greenbank");
     }
+
+    /** The quote request went to "bluebank" whoever the payee's FSP was. */
+    @Test
+    void aQuoteRequestGoesToThePayeesFsp() {
+        Exchange exchange = new DefaultExchange(new DefaultCamelContext());
+        exchange.setProperty(FSPIOP_SOURCE.headerName(), "bluebank");
+        exchange.setProperty(FSPIOP_DESTINATION.headerName(), "greenbank");
+
+        util.setQuoteHeadersRequest(exchange);
+
+        assertThat(exchange.getIn().getHeader(FSPIOP_SOURCE.headerName())).isEqualTo("bluebank");
+        assertThat(exchange.getIn().getHeader(FSPIOP_DESTINATION.headerName())).isEqualTo("greenbank");
+    }
 }
