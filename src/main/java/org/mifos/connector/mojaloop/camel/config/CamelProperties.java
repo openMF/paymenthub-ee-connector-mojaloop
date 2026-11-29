@@ -10,6 +10,7 @@ public class CamelProperties {
     public static final String PARTY_LOOKUP_ALREADY_PENDING = "partyLookupAlreadyPending";
     public static final String PARTY_LOOKUP_WAITER_KEY = "partyLookupWaiterKey";
     public static final String PARTY_LOOKUP_WAITER_ENTRY = "partyLookupWaiterEntry";
+    public static final String PAYEE_FSP_ID = "payeeFspId";
     public static final String RESOLVED_PARTY_LOOKUP_WAITERS = "resolvedPartyLookupWaiters";
 
     public static final String HOST = "externalApiCallHost";

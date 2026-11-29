@@ -239,6 +239,11 @@ public class PartyLookupWorkers {
         Object errorInformation = existingVariables.get(ERROR_INFORMATION);
 
         zeebeVariablesToCamelHeaders(existingVariables, exchange, FSPIOP_SOURCE.headerName(), HEADER_TRACEPARENT, HEADER_DATE);
+        // the answer comes from the payee's FSP (PHEE-508)
+        Object payeeTenant = existingVariables.get(org.mifos.connector.mojaloop.zeebe.ZeebeVariables.PAYEE_TENANT_ID);
+        if (payeeTenant != null) {
+            exchange.setProperty(PAYEE_FSP_ID, partyProperties.getPartyByTenant(payeeTenant.toString()).getFspId());
+        }
         if (errorInformation != null) {
             exchange.setProperty(ERROR_INFORMATION, errorInformation);
             exchange.setProperty(PARTY_ID_TYPE, existingVariables.get(PARTY_ID_TYPE));
