@@ -13,6 +13,7 @@ import org.mifos.connector.common.mojaloop.dto.PartyIdInfo;
 import org.mifos.connector.common.mojaloop.dto.PartySwitchResponseDTO;
 import org.mifos.connector.mojaloop.config.MojaloopProperties;
 import org.mifos.connector.mojaloop.config.ZeebeProperties;
+import org.mifos.connector.mojaloop.zeebe.JobFailures;
 import org.mifos.connector.mojaloop.properties.PartyProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,7 +24,6 @@ import org.springframework.stereotype.Component;
 import jakarta.annotation.PostConstruct;
 import io.camunda.zeebe.client.api.response.ActivatedJob;
 import io.camunda.zeebe.client.api.worker.JobClient;
-import java.time.Duration;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +43,9 @@ import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.PARTY_ID;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.PARTY_ID_TYPE;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.PARTY_LOOKUP_FAILED;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.PARTY_LOOKUP_RETRY_COUNT;
+import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.PAYEE_FSP;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.PAYEE_PARTY_RESPONSE;
+import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.PAYEE_TENANT_ID;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.TENANT_ID;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.TRANSACTION_ID;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeWorkers.WORKER_PARTY_LOOKUP_LOCAL_RESPONSE;
@@ -147,8 +149,7 @@ public class PartyLookupWorkers {
      * completed their job as if the route had worked (PHEE-508).
      */
     static Exception routeFailure(Exchange exchange) {
-        Exception exception = exchange.getException();
-        return exception != null ? exception : exchange.getProperty(Exchange.EXCEPTION_CAUGHT, Exception.class);
+        return JobFailures.routeFailure(exchange);
     }
 
     static <T> T required(Map<String, Object> variables, String name, Class<T> type) {
@@ -166,8 +167,6 @@ public class PartyLookupWorkers {
     /** FSPIOP 1000, "Communication error": the lookup couldn't be sent to the switch. */
     static final String COMMUNICATION_ERROR = "1000";
 
-    /** How long Zeebe waits before retrying a failed job: long enough to ride out a switch restart. */
-    static final Duration RETRY_BACKOFF = Duration.ofSeconds(5);
 
     /**
      * Sends the party lookup. If it can't be sent, the job is failed with a backoff while Zeebe has retries left, so a
@@ -239,10 +238,19 @@ public class PartyLookupWorkers {
         Object errorInformation = existingVariables.get(ERROR_INFORMATION);
 
         zeebeVariablesToCamelHeaders(existingVariables, exchange, FSPIOP_SOURCE.headerName(), HEADER_TRACEPARENT, HEADER_DATE);
-        // the answer comes from the payee's FSP (PHEE-508)
-        Object payeeTenant = existingVariables.get(org.mifos.connector.mojaloop.zeebe.ZeebeVariables.PAYEE_TENANT_ID);
-        if (payeeTenant != null) {
-            exchange.setProperty(PAYEE_FSP_ID, partyProperties.getPartyByTenant(payeeTenant.toString()).getFspId());
+        // the answer comes from the payee's FSP (PHEE-508): the one the switch addressed, or else the payee
+        // tenant's configured FSP
+        Object payeeFsp = existingVariables.get(PAYEE_FSP);
+        Object payeeTenant = existingVariables.get(PAYEE_TENANT_ID);
+        try {
+            if (payeeFsp != null) {
+                exchange.setProperty(PAYEE_FSP_ID, payeeFsp.toString());
+            } else if (payeeTenant != null) {
+                exchange.setProperty(PAYEE_FSP_ID, partyProperties.getPartyByTenant(payeeTenant.toString()).getFspId());
+            }
+        } catch (RuntimeException e) {
+            failJob(client, job, "No FSP configured for payee tenant " + payeeTenant, e);
+            return;
         }
         if (errorInformation != null) {
             exchange.setProperty(ERROR_INFORMATION, errorInformation);
@@ -277,8 +285,6 @@ public class PartyLookupWorkers {
     }
 
     private void failJob(JobClient client, ActivatedJob job, String what, Exception failure) {
-        logger.error("{} (job {}, {} retries left): {}", what, job.getKey(), job.getRetries() - 1, failure == null ? "" : failure.toString());
-        client.newFailCommand(job.getKey()).retries(Math.max(job.getRetries() - 1, 0)).retryBackoff(RETRY_BACKOFF)
-                .errorMessage(failure == null ? what : what + ": " + failure).send();
+        JobFailures.fail(client, job, what, failure, logger);
     }
 }

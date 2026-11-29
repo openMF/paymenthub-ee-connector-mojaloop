@@ -48,5 +48,7 @@ public class ZeebeVariables {
     public static final String TRANSFER_FINAL_QUERY_AT = "transferFinalQueryAt";
     public static final String TRANSFER_STATE = "transferState";
     public static final String PAYEE_TENANT_ID = "payeeTenantId";
+    /** The FSP the switch addressed an inbound party lookup to (its FSPIOP-Destination). */
+    public static final String PAYEE_FSP = "payeeFspId";
 
 }

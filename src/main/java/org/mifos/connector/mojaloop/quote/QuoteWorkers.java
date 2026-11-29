@@ -14,6 +14,7 @@ import org.mifos.connector.common.mojaloop.dto.QuoteSwitchResponseDTO;
 import org.mifos.connector.mojaloop.config.MojaloopProperties;
 import org.mifos.connector.mojaloop.config.SwitchProperties;
 import org.mifos.connector.mojaloop.config.ZeebeProperties;
+import org.mifos.connector.mojaloop.zeebe.JobFailures;
 import org.mifos.connector.mojaloop.zeebe.ZeebeProcessStarter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -104,6 +105,13 @@ public class QuoteWorkers {
                             exchange.setProperty(TENANT_ID, existingVariables.get(TENANT_ID));
                             exchange.setProperty(QUOTE_ID, quoteId);
                             producerTemplate.send("direct:send-quote", exchange);
+                            // the quote didn't go: fail the job (Zeebe retries) rather than wait out the quote timer
+                            // three times (PHEE-508, as PHEE-508 for party lookup)
+                            Exception failure = JobFailures.routeFailure(exchange);
+                            if (failure != null) {
+                                JobFailures.fail(client, job, "Could not send the quote for transaction " + transactionId, failure, logger);
+                                return;
+                            }
                         } else {
                             TransactionChannelRequestDTO channelRequest = objectMapper.readValue((String) existingVariables.get(CHANNEL_REQUEST), TransactionChannelRequestDTO.class);
                             QuoteSwitchResponseDTO response = new QuoteSwitchResponseDTO();
@@ -161,6 +169,11 @@ public class QuoteWorkers {
                             );
                             exchange.setProperty(HOST, quoteHost);
                             producerTemplate.send("direct:send-quote-to-switch", exchange);
+                        }
+                        Exception failure = JobFailures.routeFailure(exchange);
+                        if (failure != null) {
+                            JobFailures.fail(client, job, "Could not send the payee's quote answer to the switch", failure, logger);
+                            return;
                         }
                         client.newCompleteCommand(job.getKey())
                                 .send()

@@ -193,4 +193,25 @@ class PartyLookupWorkersTest {
         assertThatThrownBy(() -> PartyLookupWorkers.required(Map.of(), ZeebeVariables.IS_RTP_REQUEST, Boolean.class))
                 .hasMessageContaining(ZeebeVariables.IS_RTP_REQUEST);
     }
+
+    /** PHEE-508: the payee's answer comes from the FSP the switch addressed. */
+    @Test
+    void thePayeesAnswerComesFromTheFspTheSwitchAddressed() throws Exception {
+        java.util.List<String> fsps = new ArrayList<>();
+        doAnswer(call -> {
+            fsps.add(((Exchange) call.getArgument(1)).getProperty(org.mifos.connector.mojaloop.camel.config.CamelProperties.PAYEE_FSP_ID,
+                    String.class));
+            return call.getArgument(1);
+        }).when(producer).send(eq("direct:send-parties-response"), any(Exchange.class));
+        ActivatedJob job = mock(ActivatedJob.class);
+        when(job.getKey()).thenReturn(8L);
+        when(job.getRetries()).thenReturn(3);
+        when(job.getVariablesAsMap()).thenReturn(new HashMap<>(Map.of(ZeebeVariables.PAYEE_PARTY_RESPONSE, "{}",
+                ZeebeVariables.PAYEE_FSP, "bluebank", ZeebeVariables.PAYEE_TENANT_ID, "bluebank")));
+
+        workers.handleLocalResponse(client, job);
+
+        assertThat(fsps).containsExactly("bluebank");
+        verify(client).newCompleteCommand(8L);
+    }
 }

@@ -90,6 +90,7 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
                                                 variables.put(HEADER_TRACEPARENT, e.getIn().getHeader(HEADER_TRACEPARENT));
                                                 variables.put(FSPIOP_SOURCE.headerName(), e.getIn().getHeader(FSPIOP_SOURCE.headerName()));
                                                 variables.put(PAYEE_TENANT_ID, tenantId);
+                                                variables.put(PAYEE_FSP, payeeFsp);
                                                 variables.put(PARTY_ID_TYPE, e.getIn().getHeader(PARTY_ID_TYPE));
                                                 variables.put(PARTY_ID, e.getIn().getHeader(PARTY_ID));
                                                 variables.put(TENANT_ID, tenantId);
@@ -160,6 +161,7 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
                             null,
                             null);
                     e.setProperty(PAYEE_PARTY_RESPONSE, objectMapper.writeValueAsString(party));
+                    e.setProperty(PAYEE_FSP_ID, party.getPartyIdInfo().getFspId());
                 })
                 .to("direct:send-parties-response");
 
@@ -167,7 +169,10 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
                 .log(LoggingLevel.INFO, "######## PAYEE -> SWITCH - party lookup response - STEP 3")
                 .id("send-parties-response")
                 .process(exchange -> {
-                    Party party = objectMapper.readValue(exchange.getProperty(PAYEE_PARTY_RESPONSE, String.class), Party.class);
+                    Party answered = objectMapper.readValue(exchange.getProperty(PAYEE_PARTY_RESPONSE, String.class), Party.class);
+                    // the payer quotes the fspId in this body: it must be the payee's switch participant, which this
+                    // connector knows; the AMS connector's own setting (payerfsp/payeefsp by default) needn't agree
+                    Party party = withFspId(answered, exchange.getProperty(PAYEE_FSP_ID, String.class));
                     exchange.setProperty(PARTY_ID, party.getPartyIdInfo().getPartyIdentifier());
                     exchange.setProperty(PARTY_ID_TYPE, party.getPartyIdInfo().getPartyIdType().name());
                     exchange.getIn().setBody(new PartySwitchResponseDTO(party));
@@ -223,6 +228,21 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
                         .setProperty(ENDPOINT, simple("/parties/${exchangeProperty." + PARTY_ID_TYPE + "}/${exchangeProperty." + PARTY_ID + "}"))
                         .to("direct:external-api-call")
                 .end();
+    }
+
+    /**
+     * The payee's answer, as from {@code payeeFspId}. The payer quotes the fspId in this body, so it must be the payee's
+     * switch participant, which this connector knows; the AMS connector's own setting (payerfsp/payeefsp by default)
+     * needn't agree (PHEE-508). PartyIdInfo's fspId can't be changed once set, so a new one is built.
+     */
+    Party withFspId(Party answered, String payeeFspId) {
+        PartyIdInfo info = answered.getPartyIdInfo();
+        if (payeeFspId == null || payeeFspId.equals(info.getFspId())) {
+            return answered;
+        }
+        log.warn("The payee's party lookup answer said fspId {}; answering as {}", info.getFspId(), payeeFspId);
+        return new Party(new PartyIdInfo(info.getPartyIdType(), info.getPartyIdentifier(), info.getPartySubIdOrType(), payeeFspId),
+                answered.getMerchantClassificationCode(), answered.getName(), answered.getPersonalInfo());
     }
 
     private List<String> resolveCallback(Exchange e) {

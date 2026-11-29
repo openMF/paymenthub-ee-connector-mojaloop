@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.mifos.connector.common.mojaloop.type.MojaloopHeaders.FSPIOP_SOURCE;
 import static org.mifos.connector.mojaloop.camel.config.CamelProperties.CACHED_TRANSACTION_ID;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.ERROR_INFORMATION;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.PARTY_LOOKUP_FSP_ID;
@@ -37,7 +38,13 @@ public class PartiesResponseProcessor implements Processor {
             variables.put(PARTY_LOOKUP_FAILED, true);
         } else {
             PartySwitchResponseDTO response = exchange.getIn().getBody(PartySwitchResponseDTO.class);
-            variables.put(PARTY_LOOKUP_FSP_ID, response.getParty().getPartyIdInfo().getFspId());
+            // the payee's FSP, which the quote goes to: the answer's fspId (optional in FSPIOP), else whoever sent the
+            // answer (PHEE-508)
+            String fspId = response.getParty().getPartyIdInfo().getFspId();
+            if (fspId == null || fspId.isBlank()) {
+                fspId = exchange.getIn().getHeader(FSPIOP_SOURCE.headerName(), String.class);
+            }
+            variables.put(PARTY_LOOKUP_FSP_ID, fspId);
             variables.put(PARTY_LOOKUP_FAILED, false);
         }
 
