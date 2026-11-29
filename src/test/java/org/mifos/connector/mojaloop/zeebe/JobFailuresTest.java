@@ -2,7 +2,9 @@ package org.mifos.connector.mojaloop.zeebe;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -38,5 +40,29 @@ class JobFailuresTest {
 
         verify(client.newFailCommand(9L)).retries(2);
         verify(client.newFailCommand(9L).retries(anyInt())).retryBackoff(JobFailures.RETRY_BACKOFF);
+    }
+
+    @Test
+    void retriesWhileAttemptsAreLeft() {
+        JobClient client = mock(JobClient.class, Answers.RETURNS_DEEP_STUBS);
+        ActivatedJob job = mock(ActivatedJob.class);
+        when(job.getKey()).thenReturn(9L);
+        when(job.getRetries()).thenReturn(2);
+
+        assertThat(JobFailures.retryUnlessLastAttempt(client, job, "Could not send the quote", new IllegalStateException("x"),
+                LoggerFactory.getLogger(getClass()))).isTrue();
+        verify(client.newFailCommand(9L)).retries(1);
+    }
+
+    @Test
+    void theLastAttemptLeavesTheJobToComplete() {
+        JobClient client = mock(JobClient.class);
+        ActivatedJob job = mock(ActivatedJob.class);
+        when(job.getKey()).thenReturn(9L);
+        when(job.getRetries()).thenReturn(1);
+
+        assertThat(JobFailures.retryUnlessLastAttempt(client, job, "Could not send the quote", new IllegalStateException("x"),
+                LoggerFactory.getLogger(getClass()))).isFalse();
+        verify(client, never()).newFailCommand(anyLong());
     }
 }

@@ -24,6 +24,22 @@ public final class JobFailures {
         return exception != null ? exception : exchange.getProperty(Exchange.EXCEPTION_CAUGHT, Exception.class);
     }
 
+    /**
+     * For a job whose flow has its own failure path behind it (a timer that retries, then tells the channel): fails
+     * the job with a backoff while Zeebe has retries left, and returns true; the caller returns. On the last attempt
+     * it logs and returns false, and the caller completes the job, so the flow's own failure path ends the payment
+     * instead of an incident nobody is told about.
+     */
+    public static boolean retryUnlessLastAttempt(JobClient client, ActivatedJob job, String what, Exception failure, Logger logger) {
+        if (job.getRetries() > 1) {
+            fail(client, job, what, failure, logger);
+            return true;
+        }
+        logger.error("{} (job {}, last attempt): {}; completing the job so the flow's timeout ends it", what, job.getKey(),
+                failure == null ? "" : failure.toString());
+        return false;
+    }
+
     /** Fails the job with a backoff: Zeebe retries it, then raises an incident naming {@code what}. */
     public static void fail(JobClient client, ActivatedJob job, String what, Exception failure, Logger logger) {
         logger.error("{} (job {}, {} retries left): {}", what, job.getKey(), job.getRetries() - 1, failure == null ? "" : failure.toString());

@@ -29,6 +29,8 @@ import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.*;
 @Component
 public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
 
+    private final java.util.Set<String> mismatchesWarned = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     private final String partyLookupFlow;
 
     private final boolean mojaPerfMode;
@@ -150,13 +152,20 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
         from("direct:send-delayed-party-dummy-response")
                 .delay(mojaPerfRespDelay)
                 .process(e -> {
-                    String host = e.getIn().getHeader("Host", String.class).split(":")[0];
+                    // answer as the FSP the switch addressed; tenants sharing a host can't be told apart by it
+                    String destination = e.getIn().getHeader(FSPIOP_DESTINATION.headerName(), String.class);
+                    org.mifos.connector.mojaloop.properties.Party addressed = partyProperties.getParties().stream()
+                            .filter(p -> p.getFspId().equals(destination)).findFirst().orElse(null);
+                    if (addressed == null) {
+                        String host = e.getIn().getHeader("Host", String.class).split(":")[0];
+                        addressed = partyProperties.getPartyByDomainAndFspId(host, null);
+                    }
 
                     Party party = new Party( // only return fspId from configuration
                             new PartyIdInfo(IdentifierType.valueOf(e.getIn().getHeader(PARTY_ID_TYPE, String.class)),
                                     e.getIn().getHeader(PARTY_ID, String.class),
                                     null,
-                                    partyProperties.getPartyByDomainAndFspId(host, null).getFspId()),
+                                    addressed.getFspId()),
                             null,
                             null,
                             null);
@@ -240,7 +249,13 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
         if (payeeFspId == null || payeeFspId.equals(info.getFspId())) {
             return answered;
         }
-        log.warn("The payee's party lookup answer said fspId {}; answering as {}", info.getFspId(), payeeFspId);
+        // a static config mismatch: WARN once per pair, not on every transfer
+        if (mismatchesWarned.add(info.getFspId() + "->" + payeeFspId)) {
+            log.warn("The payee's party lookup answer said fspId {}; answering as {}. Set the AMS connector's fspId to the "
+                    + "switch participant to silence this", info.getFspId(), payeeFspId);
+        } else {
+            log.debug("The payee's party lookup answer said fspId {}; answering as {}", info.getFspId(), payeeFspId);
+        }
         return new Party(new PartyIdInfo(info.getPartyIdType(), info.getPartyIdentifier(), info.getPartySubIdOrType(), payeeFspId),
                 answered.getMerchantClassificationCode(), answered.getName(), answered.getPersonalInfo());
     }

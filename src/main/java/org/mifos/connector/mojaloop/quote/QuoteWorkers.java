@@ -105,11 +105,12 @@ public class QuoteWorkers {
                             exchange.setProperty(TENANT_ID, existingVariables.get(TENANT_ID));
                             exchange.setProperty(QUOTE_ID, quoteId);
                             producerTemplate.send("direct:send-quote", exchange);
-                            // the quote didn't go: fail the job (Zeebe retries) rather than wait out the quote timer
-                            // three times (PHEE-508, as PHEE-508 for party lookup)
+                            // the quote didn't go: retry the job with a backoff rather than wait out the quote timer
+                            // (PHEE-508, as PHEE-508 for party lookup). On the last attempt the job completes, and the
+                            // quote timer and its retry count send the error to the channel, as before.
                             Exception failure = JobFailures.routeFailure(exchange);
-                            if (failure != null) {
-                                JobFailures.fail(client, job, "Could not send the quote for transaction " + transactionId, failure, logger);
+                            if (failure != null && JobFailures.retryUnlessLastAttempt(client, job,
+                                    "Could not send the quote for transaction " + transactionId, failure, logger)) {
                                 return;
                             }
                         } else {
@@ -171,8 +172,9 @@ public class QuoteWorkers {
                             producerTemplate.send("direct:send-quote-to-switch", exchange);
                         }
                         Exception failure = JobFailures.routeFailure(exchange);
-                        if (failure != null) {
-                            JobFailures.fail(client, job, "Could not send the payee's quote answer to the switch", failure, logger);
+                        // the payer's quote timer ends the payment if the answer never goes, so the last attempt completes
+                        if (failure != null && JobFailures.retryUnlessLastAttempt(client, job,
+                                "Could not send the payee's quote answer to the switch", failure, logger)) {
                             return;
                         }
                         client.newCompleteCommand(job.getKey())
