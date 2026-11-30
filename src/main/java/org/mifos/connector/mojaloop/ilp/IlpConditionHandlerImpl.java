@@ -45,6 +45,8 @@ import static java.util.Base64.getUrlEncoder;
 public class IlpConditionHandlerImpl {
 
     private final Logger logger = LoggerFactory.getLogger(getClass());
+    /** The longest address a one-byte OER length prefix can carry. */
+    static final int MAX_SINGLE_BYTE_LENGTH = 127;
     private static final Pattern ILP_ADDRESS_PATTERN = Pattern.compile("g\\.[a-zA-Z0-9_-]+\\.msisdn\\.[0-9]+");
 
     @Autowired
@@ -92,7 +94,10 @@ public class IlpConditionHandlerImpl {
         // Adding ILP address
         byte[] addressBytes = ilpAddress.getBytes(StandardCharsets.UTF_8);
         logger.info("Address bytes length: {}, hex: {}", addressBytes.length, toHexString(addressBytes));
-        if (addressBytes.length != 28) {
+        // the length goes out as one byte, as node ilp-packet 2.2.0 reads it (an OER length prefix of one byte
+        // covers 1..127). It was required to be exactly 28 bytes, which is g.bluebank.msisdn.<10 digits> and nothing
+        // else: any other bank or number length failed the payee's quote (PHEE-502)
+        if (addressBytes.length < 1 || addressBytes.length > MAX_SINGLE_BYTE_LENGTH) {
             throw new IOException("Invalid address length: " + addressBytes.length);
         }
 
