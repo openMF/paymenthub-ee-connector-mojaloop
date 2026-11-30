@@ -45,7 +45,7 @@ public class IlpBuilder {
 
     public Ilp build(Transaction transaction, BigDecimal amount) throws IOException {
         String ilpAddress = buildIlpAddress(transaction);
-        String ilpPacket = ilpConditionHandlerImpl.vNextGetILPPacket(ilpAddress, ContextUtil.formatAmount(amount), transaction); 
+        String ilpPacket = ilpConditionHandlerImpl.vNextGetILPPacket(ilpAddress, amount == null ? null : amount.toPlainString(), transaction); 
         String ilpCondition = ilpConditionHandlerImpl.generateCondition(ilpPacket, conectorIlpSecret.getBytes());
         String fulfillment = ilpConditionHandlerImpl.generateFulfillment(ilpPacket, conectorIlpSecret.getBytes());
         Ilp Ilp = new Ilp(ilpPacket, ilpCondition, fulfillment, transaction);

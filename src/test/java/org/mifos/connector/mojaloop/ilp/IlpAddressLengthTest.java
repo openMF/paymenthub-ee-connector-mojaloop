@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.ilp.conditions.models.pdp.Money;
 import com.ilp.conditions.models.pdp.Transaction;
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -22,7 +23,12 @@ class IlpAddressLengthTest {
         Field mapper = IlpConditionHandlerImpl.class.getDeclaredField("mapper");
         mapper.setAccessible(true);
         mapper.set(handler, new ObjectMapper());
-        return Base64.getDecoder().decode(handler.vNextGetILPPacket(address, "100", new Transaction()));
+        Transaction transaction = new Transaction();
+        Money money = new Money();
+        money.setAmount("100");
+        money.setCurrency("USD");
+        transaction.setAmount(money);
+        return Base64.getDecoder().decode(handler.vNextGetILPPacket(address, "100", transaction));
     }
 
     /** The one-byte length written just before the address in the packet. */
