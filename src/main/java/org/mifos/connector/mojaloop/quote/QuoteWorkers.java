@@ -2,7 +2,10 @@ package org.mifos.connector.mojaloop.quote;
 
 import org.mifos.connector.mojaloop.config.DfspIds;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.mifos.connector.mojaloop.ilp.IlpConditionHandlerImpl;
 import io.camunda.zeebe.client.ZeebeClient;
 import org.apache.camel.CamelContext;
 import org.apache.camel.Exchange;
@@ -149,6 +152,11 @@ public class QuoteWorkers {
                         Object quoteId = existingVariables.get(QUOTE_ID);
                         exchange.setProperty(QUOTE_ID, UUID.randomUUID().toString());
                         Object errorInformation = existingVariables.get(ERROR_INFORMATION);
+                        if (errorInformation == null) {
+                            // an amount the ILP packet can't carry exactly is refused to the payer as a validation
+                            // error; building the answer would only fail and retry until the payer's quote timed out
+                            errorInformation = amountRefusal(existingVariables.get(QUOTE_SWITCH_REQUEST), objectMapper);
+                        }
                         if (errorInformation != null) {
                             ZeebeProcessStarter.zeebeVariablesToCamelHeaders(existingVariables, exchange,
                                     FSPIOP_SOURCE.headerName(),
@@ -184,6 +192,29 @@ public class QuoteWorkers {
                     .name(WORKER_PAYEE_QUOTE_RESPONSE + dfspId)
                     .maxJobsActive(workerMaxJobs)
                     .open();
+        }
+    }
+
+    /**
+     * The FSPIOP error (3100, generic validation error) for a quote request whose amount the ILP packet can't carry
+     * exactly (PHEE-532), or null when it can. A request that can't be read is left to the answer's own path.
+     */
+    static String amountRefusal(Object quoteSwitchRequest, ObjectMapper mapper) {
+        if (quoteSwitchRequest == null) {
+            return null;
+        }
+        try {
+            JsonNode amount = (quoteSwitchRequest instanceof String text ? mapper.readTree(text) : mapper.valueToTree(quoteSwitchRequest))
+                    .path("amount");
+            String refusal = IlpConditionHandlerImpl.ilpAmountRefusal(amount.path("amount").asText(null), amount.path("currency").asText(null));
+            if (refusal == null) {
+                return null;
+            }
+            ObjectNode error = mapper.createObjectNode();
+            error.putObject("errorInformation").put("errorCode", "3100").put("errorDescription", "Generic validation error: " + refusal);
+            return mapper.writeValueAsString(error);
+        } catch (Exception e) {
+            return null;
         }
     }
 }

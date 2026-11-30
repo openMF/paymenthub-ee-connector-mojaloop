@@ -11,7 +11,6 @@ import com.ilp.conditions.models.pdp.Money;
 import com.ilp.conditions.models.pdp.PartyIdInfo;
 import com.ilp.conditions.models.pdp.Transaction;
 import com.ilp.conditions.models.pdp.TransactionType;
-import org.mifos.connector.common.util.ContextUtil;
 import org.mifos.connector.mojaloop.config.ConnectorProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -85,7 +84,8 @@ public class IlpBuilder {
     private Transaction mapToTransaction(String transactionId, String quoteId, BigDecimal transactionAmount, String currency,
                                          Party payer, Party payee) {
         Money money = new Money();
-        money.setAmount(ContextUtil.formatAmount(transactionAmount));
+        // the exact amount: the payer sends it as the transfer amount (a DecimalFormat in the JVM's locale could write "10,5")
+        money.setAmount(transactionAmount == null ? null : transactionAmount.stripTrailingZeros().toPlainString());
         money.setCurrency(currency);
 
         return mapToTransaction(transactionId, quoteId, money, payer, payee);
