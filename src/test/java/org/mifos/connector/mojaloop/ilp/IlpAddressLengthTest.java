@@ -53,6 +53,20 @@ class IlpAddressLengthTest {
     }
 
     @Test
+    void anAccountNumberPayeeIsAccepted() throws Exception {
+        String account = "g.greenbank.account_id.000000012";
+        assertThat(lengthByteBefore(packetFor(account), account)).isEqualTo(account.length());
+    }
+
+    @Test
+    void addressesOf127BytesAreAccepted_128Refused() throws Exception {
+        String prefix = "g.greenbank.msisdn.";
+        String at127 = prefix + "1".repeat(127 - prefix.length());
+        assertThat(lengthByteBefore(packetFor(at127), at127)).isEqualTo(127);
+        assertThatThrownBy(() -> packetFor(at127 + "1")).isInstanceOf(IOException.class).hasMessageContaining("Invalid address length");
+    }
+
+    @Test
     void anAddressTooLongForAOneByteLengthIsRefused() {
         String tooLong = "g." + "a".repeat(120) + ".msisdn.1";
         assertThatThrownBy(() -> packetFor(tooLong)).isInstanceOf(IOException.class).hasMessageContaining("Invalid address length");

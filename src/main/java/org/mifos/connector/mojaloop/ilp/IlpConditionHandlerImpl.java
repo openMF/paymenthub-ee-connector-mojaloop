@@ -47,7 +47,13 @@ public class IlpConditionHandlerImpl {
     private final Logger logger = LoggerFactory.getLogger(getClass());
     /** The longest address a one-byte OER length prefix can carry. */
     static final int MAX_SINGLE_BYTE_LENGTH = 127;
-    private static final Pattern ILP_ADDRESS_PATTERN = Pattern.compile("g\\.[a-zA-Z0-9_-]+\\.msisdn\\.[0-9]+");
+    /**
+     * g.&lt;payee fsp&gt;.&lt;party id type&gt;.&lt;identifier&gt;, lower-cased by IlpBuilder: any Mojaloop party id type
+     * (msisdn, account_id, iban, ...), as party lookup routes them all, and the characters ILP addresses allow. It was
+     * msisdn and digits only, so a payee addressed by account number failed at quote (PHEE-502).
+     */
+    private static final Pattern ILP_ADDRESS_PATTERN = Pattern.compile(
+            "g\\.[a-zA-Z0-9_~-]+\\.(msisdn|email|personal_id|business|device|account_id|iban|alias)\\.[a-zA-Z0-9_~-]+");
 
     @Autowired
     private ObjectMapper mapper;
@@ -76,7 +82,8 @@ public class IlpConditionHandlerImpl {
      * - [type: 1 byte]                - 0x01 for ILP_PAYMENT
      * - [contents length: VLQ]        - Variable-Length Quantity (VLQ) for total contents length
      * - [amount: 8 bytes]             - 64-bit unsigned integer (big-endian) for amount
-     * - [address length: 1 byte]      - Length of the ILP address
+     * - [address length: 1 byte]      - Length of the ILP address: OER's short form, so at most 127 bytes; longer
+     *                                    addresses are refused, and getTransactionFromIlpPacket reads one byte too
      * - [address: N bytes]            - UTF-8 encoded ILP address (e.g., g.bluebank.msisdn.0449034997)
      * - [data length: VLQ]            - VLQ for length of Base64-encoded JSON data
      * - [data: N bytes]               - Base64-encoded JSON transaction data
@@ -86,7 +93,7 @@ public class IlpConditionHandlerImpl {
         logger.info("vNextGetILPPacket: ilpAddress: {}, amount: {}, transaction: {}", ilpAddress, amount, transaction);
 
         // Validate ILP address
-        // Ensures address matches g.<fspId>.msisdn.<identifier> format
+        // Ensures address matches g.<fspId>.<party id type>.<identifier>
         if (ilpAddress == null || ilpAddress.trim().isEmpty() || !ILP_ADDRESS_PATTERN.matcher(ilpAddress).matches()) {
             logger.error("Invalid ILP address: {}", ilpAddress);
             throw new IllegalArgumentException("Invalid ILP address format: " + ilpAddress);
@@ -97,7 +104,7 @@ public class IlpConditionHandlerImpl {
         // the length goes out as one byte, as node ilp-packet 2.2.0 reads it (an OER length prefix of one byte
         // covers 1..127). It was required to be exactly 28 bytes, which is g.bluebank.msisdn.<10 digits> and nothing
         // else: any other bank or number length failed the payee's quote (PHEE-502)
-        if (addressBytes.length < 1 || addressBytes.length > MAX_SINGLE_BYTE_LENGTH) {
+        if (addressBytes.length > MAX_SINGLE_BYTE_LENGTH) {
             throw new IOException("Invalid address length: " + addressBytes.length);
         }
 
