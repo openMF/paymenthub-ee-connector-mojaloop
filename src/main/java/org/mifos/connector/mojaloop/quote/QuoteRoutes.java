@@ -265,7 +265,13 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
                     PartyIdInfo payerParty = channelRequest.getPayer().getPartyIdInfo();
                     String payerFspId = partyProperties.getPartyByTenant(exchange.getProperty(TENANT_ID, String.class)).getFspId();
                     PartyIdInfo requestPayeePartyIdInfo = channelRequest.getPayee().getPartyIdInfo();
-                    String payeeFspId = "bluebank";
+                    // the payee's FSP is the one the party lookup found; it was always "bluebank", and the request
+                    // always went from "greenbank" (PHEE-508, like PHEE-508 for the lookup)
+                    String payeeFspId = exchange.getProperty(PARTY_LOOKUP_FSP_ID, String.class);
+                    if (payeeFspId == null || payeeFspId.isBlank()) {
+                        throw new IllegalStateException("No payee FSP from the party lookup for transaction "
+                                + exchange.getProperty(TRANSACTION_ID, String.class));
+                    }
                     Party payer = new Party(
                             new PartyIdInfo(payerParty.getPartyIdType(),
                                     payerParty.getPartyIdentifier(),
@@ -303,8 +309,8 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
                             channelRequest.getExtensionList());
                     exchange.getIn().setBody(quoteRequest);
 
-                    exchange.setProperty(FSPIOP_SOURCE.headerName(), "greenbank");
-                    exchange.setProperty(FSPIOP_DESTINATION.headerName(), "bluebank");
+                    exchange.setProperty(FSPIOP_SOURCE.headerName(), payerFspId);
+                    exchange.setProperty(FSPIOP_DESTINATION.headerName(), payeeFspId);
                     mojaloopUtil.setQuoteHeadersRequest(exchange);
                 })
                 .process(pojoToString)

@@ -44,12 +44,13 @@ public class OracleRoutes extends ErrorHandlerRouteBuilder {
                 .end();
         // @formatter:on
 
+        // simple(), not constant(): the ${exchangeProperty...} placeholders were sent as they are (PHEE-508)
         from("direct:get-dfsp-from-oracle")
                 .id("get-dfsp-from-oracle")
                 .removeHeaders("*")
                 .setHeader(Exchange.HTTP_METHOD, constant("GET"))
                 .setProperty(HOST, simple("{{switch.oracle-host}}"))
-                .setProperty(ENDPOINT, constant("oracle/participants/${exchangeProperty." +
+                .setProperty(ENDPOINT, simple("oracle/participants/${exchangeProperty." +
                         PARTY_ID_TYPE + "}/${exchangeProperty." + PARTY_ID + "}"))
                 .to("direct:external-api-call")
                 .log(LoggingLevel.DEBUG, "get-dfsp-from-oracle response ${body}")
@@ -75,7 +76,7 @@ public class OracleRoutes extends ErrorHandlerRouteBuilder {
                 })
                 .setHeader(Exchange.HTTP_METHOD, constant("POST"))
                 .setProperty(HOST, simple("{{switch.oracle-host}}"))
-                .setProperty(ENDPOINT, constant("oracle/participants/${exchangeProperty." + PARTY_ID_TYPE
+                .setProperty(ENDPOINT, simple("oracle/participants/${exchangeProperty." + PARTY_ID_TYPE
                         + "}/${exchangeProperty." + PARTY_ID + "}"))
                 .to("direct:external-api-call")
                 .log(LoggingLevel.DEBUG, "add-party-identifier-to-dfsp-in-oracle response ${body}");
@@ -85,7 +86,7 @@ public class OracleRoutes extends ErrorHandlerRouteBuilder {
                 .removeHeaders("*")
                 .setHeader(Exchange.HTTP_METHOD, constant("DELETE"))
                 .setProperty(HOST, simple("{{switch.oracle-host}}"))
-                .setProperty(ENDPOINT, constant("oracle/participants/${exchangeProperty." +
+                .setProperty(ENDPOINT, simple("oracle/participants/${exchangeProperty." +
                         PARTY_ID_TYPE + "}/${exchangeProperty." + PARTY_ID + "}"))
                 .to("direct:external-api-call")
                 .log(LoggingLevel.DEBUG, "remove-party-identifier-from-dfsp-in-oracle response ${body}");

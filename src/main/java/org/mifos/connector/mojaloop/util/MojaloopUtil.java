@@ -37,10 +37,17 @@ public class MojaloopUtil {
         this.transactionRequestService = switchProperties.transactionRequestService();
     }
 
+    /**
+     * Headers for the payee's answer to a party lookup: from the payee's FSP ({@code PAYEE_FSP_ID}, when the caller
+     * knows it) to the FSP that asked (the request's FSPIOP-Source). Both were the requester's, so bluebank answered as
+     * greenbank (PHEE-508).
+     */
     public void setPartyHeadersResponse(Exchange exchange) {
         Map<String, Object> headers = new HashMap<>();
-        headers.put(FSPIOP_SOURCE.headerName(), exchange.getIn().getHeader(FSPIOP_SOURCE.headerName()));
-        headers.put(FSPIOP_DESTINATION.headerName(), exchange.getIn().getHeader(FSPIOP_SOURCE.headerName()));
+        Object requester = exchange.getIn().getHeader(FSPIOP_SOURCE.headerName());
+        String payeeFspId = exchange.getProperty(PAYEE_FSP_ID, String.class);
+        headers.put(FSPIOP_SOURCE.headerName(), payeeFspId != null ? payeeFspId : requester);
+        headers.put(FSPIOP_DESTINATION.headerName(), requester);
         headers.put(HEADER_CONTENT_TYPE, PARTIES_CONTENT_TYPE.headerValue());
         headers.put(HEADER_ACCEPT, PARTIES_ACCEPT_TYPE.headerValue());
         headers.put(HEADER_HOST, accountLookupService);
@@ -76,7 +83,8 @@ public class MojaloopUtil {
     public void setQuoteHeadersRequest(Exchange e) {
         Map<String, Object> headers = new HashMap<>();
         headers.put(FSPIOP_SOURCE.headerName(), e.getProperty(FSPIOP_SOURCE.headerName()));
-        headers.put(FSPIOP_DESTINATION.headerName(), "bluebank");
+        // the payee's FSP, set by the caller; it was always "bluebank" (PHEE-508)
+        headers.put(FSPIOP_DESTINATION.headerName(), e.getProperty(FSPIOP_DESTINATION.headerName()));
         headers.put(HEADER_CONTENT_TYPE, QUOTES_CONTENT_TYPE.headerValue());
         headers.put(HEADER_ACCEPT, QUOTES_ACCEPT_TYPE.headerValue());
         headers.put(HEADER_HOST, switchQuoteService);

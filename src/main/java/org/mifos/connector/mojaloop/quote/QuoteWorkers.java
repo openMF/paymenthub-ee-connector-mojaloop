@@ -1,5 +1,7 @@
 package org.mifos.connector.mojaloop.quote;
 
+import org.mifos.connector.mojaloop.config.DfspIds;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.camunda.zeebe.client.ZeebeClient;
 import org.apache.camel.CamelContext;
@@ -12,6 +14,7 @@ import org.mifos.connector.common.mojaloop.dto.QuoteSwitchResponseDTO;
 import org.mifos.connector.mojaloop.config.MojaloopProperties;
 import org.mifos.connector.mojaloop.config.SwitchProperties;
 import org.mifos.connector.mojaloop.config.ZeebeProperties;
+import org.mifos.connector.mojaloop.zeebe.JobFailures;
 import org.mifos.connector.mojaloop.zeebe.ZeebeProcessStarter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,7 +60,7 @@ public class QuoteWorkers {
     @Autowired
     private CamelContext camelContext;
 
-    @Value("#{'${dfspids}'.split(',')}")
+    @Value(DfspIds.VALUE)
     private List<String> dfspids;
 
     private final int workerMaxJobs;
@@ -102,6 +105,14 @@ public class QuoteWorkers {
                             exchange.setProperty(TENANT_ID, existingVariables.get(TENANT_ID));
                             exchange.setProperty(QUOTE_ID, quoteId);
                             producerTemplate.send("direct:send-quote", exchange);
+                            // the quote didn't go: retry the job with a backoff rather than wait out the quote timer
+                            // (PHEE-508, as PHEE-508 for party lookup). On the last attempt the job completes, and the
+                            // quote timer and its retry count send the error to the channel, as before.
+                            Exception failure = JobFailures.routeFailure(exchange);
+                            if (failure != null && JobFailures.retryUnlessLastAttempt(client, job,
+                                    "Could not send the quote for transaction " + transactionId, failure, logger)) {
+                                return;
+                            }
                         } else {
                             TransactionChannelRequestDTO channelRequest = objectMapper.readValue((String) existingVariables.get(CHANNEL_REQUEST), TransactionChannelRequestDTO.class);
                             QuoteSwitchResponseDTO response = new QuoteSwitchResponseDTO();
@@ -159,6 +170,12 @@ public class QuoteWorkers {
                             );
                             exchange.setProperty(HOST, quoteHost);
                             producerTemplate.send("direct:send-quote-to-switch", exchange);
+                        }
+                        Exception failure = JobFailures.routeFailure(exchange);
+                        // the payer's quote timer ends the payment if the answer never goes, so the last attempt completes
+                        if (failure != null && JobFailures.retryUnlessLastAttempt(client, job,
+                                "Could not send the payee's quote answer to the switch", failure, logger)) {
+                            return;
                         }
                         client.newCompleteCommand(job.getKey())
                                 .send()
