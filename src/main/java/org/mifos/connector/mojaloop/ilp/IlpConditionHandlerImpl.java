@@ -35,6 +35,8 @@ import java.time.format.DateTimeFormatter;
 import java.security.InvalidKeyException;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.Currency;
+import java.math.BigDecimal;
 import java.util.Base64;
 import java.util.regex.Pattern;
 
@@ -108,19 +110,11 @@ public class IlpConditionHandlerImpl {
             throw new IOException("Invalid address length: " + addressBytes.length);
         }
 
-        // Parse amount
-        // Converts amount string to 64-bit integer for 8-byte encoding
-        long amountValue;
-        try {
-            amountValue = Long.parseLong(amount);
-            if (amountValue < 0) {
-                throw new IllegalArgumentException("Amount must be non-negative");
-            }
-            logger.info("Parsed amount: {}", amountValue);
-        } catch (NumberFormatException e) {
-            logger.error("Invalid amount format: {}", amount, e);
-            throw new IOException("Invalid amount format: " + amount, e);
-        }
+        // The amount in the currency's minor units (10.50 USD is 1050), as Mojaloop's SDKs encode it. It was parsed
+        // as a whole number, so any amount with cents failed the payee's quote (PHEE-532)
+        String currency = transaction != null && transaction.getAmount() != null ? transaction.getAmount().getCurrency() : null;
+        long amountValue = ilpAmount(amount, currency);
+        logger.debug("ILP amount: {} minor units of {}", amountValue, currency);
 
         // Serialize transaction to JSON
         // Encodes transaction as JSON, excluding null fields
@@ -269,6 +263,53 @@ public class IlpConditionHandlerImpl {
             return ((byte2 & 0xFF) << 8) | (byte3 & 0xFF);
         } else {
             throw new IOException("Invalid custom length prefix byte: " + String.format("%02X", firstByte));
+        }
+    }
+
+    /**
+     * An amount as the ILP packet's unsigned 64-bit integer: in the currency's minor units (ISO 4217; 2 for USD, 0 for
+     * JPY, 3 for KWD, 0 for a currency with none such as XAU), as Mojaloop's SDKs encode it (PHEE-532). An
+     * amount with more decimals than the currency has can't be carried exactly, so it's refused, not rounded.
+     */
+    static long ilpAmount(String amount, String currency) throws IOException {
+        if (amount == null || amount.isBlank()) {
+            throw new IOException("No amount for the ILP packet");
+        }
+        if (currency == null || currency.isBlank()) {
+            throw new IOException("Missing currency for the ILP packet amount");
+        }
+        BigDecimal value;
+        try {
+            value = new BigDecimal(amount.trim());
+        } catch (NumberFormatException e) {
+            throw new IOException("Invalid amount format: " + amount, e);
+        }
+        if (value.signum() < 0) {
+            throw new IOException("Amount must be non-negative: " + amount);
+        }
+        int digits;
+        try {
+            digits = Math.max(0, Currency.getInstance(currency.trim()).getDefaultFractionDigits());
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Not an ISO 4217 currency for the ILP packet: " + currency, e);
+        }
+        if (value.stripTrailingZeros().scale() > digits) {
+            throw new IOException("Amount " + amount + " has more decimals than " + currency + " allows (" + digits + ")");
+        }
+        try {
+            return value.movePointRight(digits).setScale(0).longValueExact();
+        } catch (ArithmeticException e) {
+            throw new IOException("Amount " + amount + " is too large for the ILP packet", e);
+        }
+    }
+
+    /** Why the amount can't go in an ILP packet, or null when it can. */
+    public static String ilpAmountRefusal(String amount, String currency) {
+        try {
+            ilpAmount(amount, currency);
+            return null;
+        } catch (IOException e) {
+            return e.getMessage();
         }
     }
 
