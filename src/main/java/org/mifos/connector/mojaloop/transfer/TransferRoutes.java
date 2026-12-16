@@ -16,6 +16,7 @@ import org.mifos.connector.mojaloop.config.MojaloopProperties;
 import org.mifos.connector.mojaloop.config.SwitchProperties;
 import org.mifos.connector.mojaloop.ilp.Ilp;
 import org.mifos.connector.mojaloop.ilp.IlpBuilder;
+import org.mifos.connector.mojaloop.inbound.InboundDuplicateGuard;
 import org.mifos.connector.mojaloop.util.MojaloopUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -25,7 +26,6 @@ import java.util.Map;
 import static org.mifos.connector.common.mojaloop.type.MojaloopHeaders.FSPIOP_DESTINATION;
 import static org.mifos.connector.common.mojaloop.type.MojaloopHeaders.FSPIOP_SOURCE;
 import static org.mifos.connector.mojaloop.camel.config.CamelProperties.*;
-import static org.mifos.connector.mojaloop.zeebe.ZeebeMessages.TRANSFER_MESSAGE;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.CHANNEL_REQUEST;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.ERROR_INFORMATION;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.SWITCH_TRANSFER_REQUEST;
@@ -64,6 +64,9 @@ public class TransferRoutes extends ErrorHandlerRouteBuilder {
 
     @Autowired
     private TransferResponseProcessor transferResponseProcessor;
+
+    @Autowired
+    private InboundDuplicateGuard inboundDuplicateGuard;
 
     @Autowired
     private TransferExpiryPolicy expiryPolicy;
@@ -111,12 +114,15 @@ public class TransferRoutes extends ErrorHandlerRouteBuilder {
                                 variables.put("X-Transfer-Callback-Url", transferHost);
                             }
 
-                            zeebeClient.newPublishMessageCommand()
-                                    .messageName(TRANSFER_MESSAGE)
-                                    .correlationKey(transactionId)
-                                    .variables(variables)
-                                    .send()
-                                    ;
+                            // PHEE-565: correlated by the quoteId the ILP packet names, so only this transfer's own
+                            // quote workflow can take it; a repeat with the same transferId is refused while buffered
+                            String quoteId = ilp.getTransaction().getQuoteId();
+                            if (quoteId == null || quoteId.isBlank()) {
+                                logger.error("Transfer {} carries an ILP packet with no quoteId; no payee workflow can take it",
+                                        request.getTransferId());
+                            } else {
+                                inboundDuplicateGuard.publishTransfer(quoteId, request.getTransferId(), variables);
+                            }
                         })
                     .endChoice()
                 .end()

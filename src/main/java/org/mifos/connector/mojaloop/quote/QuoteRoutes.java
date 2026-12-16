@@ -23,6 +23,7 @@ import org.mifos.connector.mojaloop.config.MojaloopProperties;
 import org.mifos.connector.mojaloop.config.SwitchProperties;
 import org.mifos.connector.mojaloop.ilp.Ilp;
 import org.mifos.connector.mojaloop.ilp.IlpBuilder;
+import org.mifos.connector.mojaloop.inbound.InboundDuplicateGuard;
 import org.mifos.connector.mojaloop.model.QuoteCallbackDTO;
 import org.mifos.connector.mojaloop.properties.PartyProperties;
 import org.mifos.connector.mojaloop.util.MojaloopUtil;
@@ -56,6 +57,9 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
 
     @Autowired
     private IlpBuilder ilpBuilder;
+
+    @Autowired
+    private InboundDuplicateGuard inboundDuplicateGuard;
 
     @Autowired
     private Processor pojoToString;
@@ -101,6 +105,11 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
                     .to("direct:body-unmarshling")
                     .process(exchange -> { // @formatter:on
                                 QuoteSwitchRequestDTO request = exchange.getIn().getBody(QuoteSwitchRequestDTO.class);
+                                // PHEE-565: a repeated quote (Mojaloop forwards an identical resend) starts no second
+                                // workflow, which could otherwise take this transaction's transfer
+                                if (!inboundDuplicateGuard.claimQuote(request.getQuoteId())) {
+                                    return;
+                                }
                                 PartyIdInfo payee = request.getPayee().getPartyIdInfo();
                                 String tenantId = partyProperties.getPartyByDfsp(payee.getFspId()).getTenantId();
 

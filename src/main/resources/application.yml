@@ -51,6 +51,10 @@ mojaloop:
     # transfer: 60s
     final-query-grace: 30s
     quote: 1h
+  # PHEE-565: how long a repeated inbound quote or transfer (same quoteId / transferId) is recognised and ignored
+  inbound:
+    quote-claim-ttl: 10m
+    transfer-message-ttl: 1h
 
 switch:
   quotes-host: http://fspiop-api-svc.vnext.svc.cluster.local:4000
