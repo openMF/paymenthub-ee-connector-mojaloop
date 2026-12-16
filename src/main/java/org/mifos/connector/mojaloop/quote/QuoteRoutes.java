@@ -86,6 +86,27 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
         this.quoteHost = switchProperties.quotesHost();
     }
 
+    /** What the payee's quote answer charges, from the AMS's local quote (PHEE-563). */
+    record PayeeCharges(MoneyData receiveAmount, MoneyData fee, MoneyData commission) {}
+
+    /**
+     * The payee's receive amount and the fee and commission it is net of. They were hard-coded as 0.3 and 0.4 while
+     * the receive amount used the AMS's real figures, so the answer didn't add up.
+     * <p>
+     * Amount format: {@code ^([0]|([1-9][0-9]{0,17}))([.][0-9]{0,3}[1-9])?$}, so no trailing zeros.
+     */
+    static PayeeCharges payeeCharges(MoneyData requestAmount, FspMoneyData fspFee, FspMoneyData fspCommission) {
+        BigDecimal fee = (fspFee != null && fspFee.getAmount() != null ? fspFee.getAmount() : ZERO).stripTrailingZeros();
+        String feeCurrency = fspFee != null && fspFee.getCurrency() != null ? fspFee.getCurrency() : requestAmount.getCurrency();
+        BigDecimal commission = (fspCommission != null && fspCommission.getAmount() != null ? fspCommission.getAmount() : ZERO)
+                .stripTrailingZeros();
+        String commissionCurrency = fspCommission != null && fspCommission.getCurrency() != null ? fspCommission.getCurrency()
+                : requestAmount.getCurrency();
+        BigDecimal receive = requestAmount.getAmountDecimal().subtract(fee).subtract(commission).stripTrailingZeros();
+        return new PayeeCharges(new MoneyData(receive.toPlainString(), requestAmount.getCurrency()),
+                new MoneyData(fee.toPlainString(), feeCurrency), new MoneyData(commission.toPlainString(), commissionCurrency));
+    }
+
     @Override
     public void configure() {
         from("rest:POST:/switch/quotes")
@@ -223,18 +244,12 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
                     FspMoneyData fspFee = localQuoteResponse.getFspFee();
                     FspMoneyData fspCommission = localQuoteResponse.getFspCommission();
 
-                    // amount format: ^([0]|([1-9][0-9]{0,17}))([.][0-9]{0,3}[1-9])?$
-                    BigDecimal fspFeeAmount = (fspFee != null ? fspFee.getAmount() : ZERO).stripTrailingZeros();
-                    String fspFeeCurrency = fspFee != null ? fspFee.getCurrency() : requestAmount.getCurrency();
-                    BigDecimal fspCommissionAmount = (fspCommission != null ? fspCommission.getAmount() : ZERO).stripTrailingZeros();
-                    String fspCommissionCurrency = fspCommission != null ? fspCommission.getCurrency() : requestAmount.getCurrency();
-
+                    PayeeCharges charges = payeeCharges(requestAmount, fspFee, fspCommission);
                     QuoteSwitchResponseDTO response = new QuoteSwitchResponseDTO(
                             requestAmount,
-                            new MoneyData(requestAmount.getAmountDecimal().subtract(fspFeeAmount).subtract(fspCommissionAmount).stripTrailingZeros().toPlainString(),
-                                    requestAmount.getCurrency()),
-                            new MoneyData(new BigDecimal("0.3"), fspFeeCurrency),
-                            new MoneyData(new BigDecimal("0.4"), fspCommissionCurrency),
+                            charges.receiveAmount(),
+                            charges.fee(),
+                            charges.commission(),
                             expiryPolicy.quoteExpiration(),
                             null,
                             ilp.getPacket(),
@@ -247,7 +262,8 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
                     mojaloopUtil.setQuoteHeadersResponse(exchange, request);
                 })
                 .process(pojoToString)
-                .log(LoggingLevel.INFO, "Quote response from payee: ${body}")
+                // the body carries the ILP packet, which holds both parties' identifiers (PHEE-563)
+                .log(LoggingLevel.DEBUG, "Quote response from payee for quote ${exchangeProperty." + QUOTE_ID + "}")
                 .setHeader(Exchange.HTTP_METHOD, constant("PUT"))
                 .setProperty(ENDPOINT, simple("/quotes/${exchangeProperty." + QUOTE_ID + "}"))
                 .to("direct:external-api-call");

@@ -69,7 +69,7 @@ public class IlpConditionHandlerImpl {
     //     paymentBuilder.destinationAmount(Long.valueOf(amount));
     //     mapper.setSerializationInclusion(Include.NON_NULL);
     //     String notificationJson = mapper.writeValueAsString(transaction);
-    //     logger.info("Notification JSON: {}", notificationJson);
+    //     logger.debug("Notification JSON: {}", notificationJson);
     //     byte[] serializedTransaction = Base64.getUrlEncoder().encode(notificationJson.getBytes());
     //     paymentBuilder.data(serializedTransaction);
     //     CodecContext context = CodecContextFactory.interledger();
@@ -92,7 +92,6 @@ public class IlpConditionHandlerImpl {
      * - [extensions: 1 byte]          - 0x00 for no extensions
      */
     public String vNextGetILPPacket(String ilpAddress, String amount, Transaction transaction) throws IOException {
-        logger.info("vNextGetILPPacket: ilpAddress: {}, amount: {}, transaction: {}", ilpAddress, amount, transaction);
 
         // Validate ILP address
         // Ensures address matches g.<fspId>.<party id type>.<identifier>
@@ -102,7 +101,6 @@ public class IlpConditionHandlerImpl {
         }
         // Adding ILP address
         byte[] addressBytes = ilpAddress.getBytes(StandardCharsets.UTF_8);
-        logger.info("Address bytes length: {}, hex: {}", addressBytes.length, toHexString(addressBytes));
         // the length goes out as one byte, as node ilp-packet 2.2.0 reads it (an OER length prefix of one byte
         // covers 1..127). It was required to be exactly 28 bytes, which is g.bluebank.msisdn.<10 digits> and nothing
         // else: any other bank or number length failed the payee's quote (PHEE-502)
@@ -123,19 +121,16 @@ public class IlpConditionHandlerImpl {
         try {
             notificationJson = mapper.writeValueAsString(transaction);
             mapper.readTree(notificationJson); // Validate JSON
-            logger.info("Notification JSON: {}, length: {}", notificationJson, notificationJson.length());
         } catch (Exception e) {
             logger.error("Invalid JSON for transaction: {}", transaction, e);
             throw new IOException("Failed to serialize transaction to valid JSON", e);
         }
         // Adding JSON data (Base64-encoded)
         byte[] jsonBytes = notificationJson.getBytes(StandardCharsets.UTF_8);
-        logger.info("JSON bytes length: {}", jsonBytes.length);
-        logger.info("JSON raw bytes (first 100): {}", Arrays.toString(Arrays.copyOf(jsonBytes, Math.min(100, jsonBytes.length))));
+        logger.debug("JSON bytes length: {}", jsonBytes.length);
 
         // IMPORTANT: Use standard Base64 encoding (with padding) to match node ilp-2.2.0 decoder expectation
         byte[] dataBytes = Base64.getEncoder().encode(jsonBytes);
-        logger.info("Data bytes length (Base64 encoded): {}, hex (first 100): {}", dataBytes.length, toHexString(Arrays.copyOf(dataBytes, Math.min(100, dataBytes.length))));
 
         // Build contents
         ByteArrayOutputStream contentsStream = new ByteArrayOutputStream();
@@ -146,7 +141,7 @@ public class IlpConditionHandlerImpl {
             (byte) (amountValue >> 24), (byte) (amountValue >> 16),
             (byte) (amountValue >> 8), (byte) amountValue
         });
-        logger.info("Amount bytes: {}", toHexString(new byte[] {
+        logger.debug("Amount bytes: {}", toHexString(new byte[] {
             (byte) (amountValue >> 56), (byte) (amountValue >> 48),
             (byte) (amountValue >> 40), (byte) (amountValue >> 32),
             (byte) (amountValue >> 24), (byte) (amountValue >> 16),
@@ -154,22 +149,21 @@ public class IlpConditionHandlerImpl {
         }));
         // Adding address length (1 byte)
         contentsStream.write((byte) addressBytes.length);
-        logger.info("Address length byte: {}", String.format("%02X", addressBytes.length));
+        logger.debug("Address length byte: {}", String.format("%02X", addressBytes.length));
         // Adding address
         contentsStream.write(addressBytes);
 
         // IMPORTANT: Use custom length prefix logic to match node ilp-packet:2.2.0
         writeCustomLengthPrefix(contentsStream, dataBytes.length);
-        logger.info("Data length prefix written for length: {}", dataBytes.length);
+        logger.debug("Data length prefix written for length: {}", dataBytes.length);
 
         // Adding data
         contentsStream.write(dataBytes);
         // Adding extensions (0x00)
         contentsStream.write((byte) 0x00);
-        logger.info("Extensions byte: 00");
+        logger.debug("Extensions byte: 00");
 
         byte[] contents = contentsStream.toByteArray();
-        logger.info("Contents length: {}, hex (first 100): {}", contents.length, toHexString(Arrays.copyOf(contents, Math.min(100, contents.length))));
 
         // Validate contents length using the custom length prefix calculation
         int expectedContentsLength = 8 + 1 + addressBytes.length + getCustomLengthPrefixEncodedLength(dataBytes.length) + dataBytes.length + 1;
@@ -182,17 +176,16 @@ public class IlpConditionHandlerImpl {
         ByteArrayOutputStream packetStream = new ByteArrayOutputStream();
         // Adding packet type (0x01)
         packetStream.write(0x01);
-        logger.info("Packet type: 01");
+        logger.debug("Packet type: 01");
 
         // IMPORTANT: Use custom length prefix logic to match GrokIlpv1v2.java
         writeCustomLengthPrefix(packetStream, contents.length);
-        logger.info("Contents length prefix written for length: {}", contents.length);
+        logger.debug("Contents length prefix written for length: {}", contents.length);
 
         // Adding contents
         packetStream.write(contents);
 
         byte[] rawBytes = packetStream.toByteArray();
-        logger.info("Final packet bytes length: {}, hex (first 100): {}", rawBytes.length, toHexString(Arrays.copyOf(rawBytes, Math.min(100, rawBytes.length))));
 
         // Validate total packet length using the custom length prefix calculation
         int expectedPacketLength = 1 + getCustomLengthPrefixEncodedLength(contents.length) + contents.length;
@@ -203,7 +196,6 @@ public class IlpConditionHandlerImpl {
 
         // Encode to Base64 (standard encoding, with padding)
         String encodedPacket = Base64.getEncoder().encodeToString(rawBytes);
-        logger.info("Base64 packet: {}", encodedPacket);
 
         return encodedPacket;
     }
@@ -317,7 +309,6 @@ public class IlpConditionHandlerImpl {
         try {
             // Use standard Base64 decoder as the encoder uses standard Base64
             byte[] packetBytes = Base64.getDecoder().decode(ilpPacket);
-            logger.info("Decoded packet bytes: {}, length: {}", toHexString(packetBytes), packetBytes.length);
 
             ByteArrayInputStream inputStream = new ByteArrayInputStream(packetBytes);
 
@@ -328,11 +319,11 @@ public class IlpConditionHandlerImpl {
                 logger.error("Invalid ILP packet type: {}", String.format("%02X", packetType));
                 throw new IOException("Invalid ILP packet type");
             }
-            logger.info("Packet Type: {}", String.format("%02X", packetType));
+            logger.debug("Packet Type: {}", String.format("%02X", packetType));
 
             // 2. Read Contents Length (using custom length prefix)
             int contentsLength = readCustomLengthPrefix(inputStream);
-            logger.info("Decoded Contents Length: {}", contentsLength);
+            logger.debug("Decoded Contents Length: {}", contentsLength);
 
             // 3. Read Amount (8 bytes)
             byte[] amountBytes = new byte[8];
@@ -342,35 +333,32 @@ public class IlpConditionHandlerImpl {
             for (byte b : amountBytes) {
                 amount = (amount << 8) | (b & 0xFF);
             }
-            logger.info("Decoded Amount: {}", amount);
+            logger.debug("Decoded Amount: {}", amount);
 
             // 4. Read Address Length (1 byte)
             int addressLength = inputStream.read();
             if (addressLength == -1) throw new IOException("Unexpected end of stream reading address length");
-            logger.info("Decoded Address Length: {}", addressLength);
+            logger.debug("Decoded Address Length: {}", addressLength);
 
             // 5. Read Address (N bytes)
             byte[] addressBytes = new byte[addressLength];
             bytesRead = inputStream.read(addressBytes);
             if (bytesRead != addressLength) throw new IOException("Unexpected end of stream reading address");
             String address = new String(addressBytes, StandardCharsets.UTF_8);
-            logger.info("Decoded Address: {}", address);
 
             // 6. Read Data Length (using custom length prefix)
             int dataLength = readCustomLengthPrefix(inputStream);
-            logger.info("Decoded Data Length: {}", dataLength);
+            logger.debug("Decoded Data Length: {}", dataLength);
 
             // 7. Read Data (N bytes)
             byte[] dataBytes = new byte[dataLength];
             bytesRead = inputStream.read(dataBytes);
             if (bytesRead != dataLength) throw new IOException("Unexpected end of stream reading data");
-            logger.info("Data bytes (raw): {}, length: {}", toHexString(dataBytes), dataBytes.length);
 
             // Decode Base64 data to JSON bytes (use standard Base64 decoder)
             byte[] jsonBytes;
             try {
                 jsonBytes = Base64.getDecoder().decode(dataBytes);
-                logger.info("Decoded JSON: {}", new String(jsonBytes, StandardCharsets.UTF_8));
             } catch (IllegalArgumentException e) {
                 logger.error("Failed to decode Base64 data: {}", toHexString(dataBytes), e);
                 throw new IOException("Invalid Base64 data in ILP packet", e);
@@ -382,7 +370,7 @@ public class IlpConditionHandlerImpl {
             if (extensions != 0x00) {
                 logger.warn("Non-zero extensions byte encountered: {}", String.format("%02X", extensions));
             }
-            logger.info("Extensions byte: {}", String.format("%02X", extensions));
+            logger.debug("Extensions byte: {}", String.format("%02X", extensions));
 
             // Ensure no extra bytes
             if (inputStream.available() > 0) {
@@ -391,7 +379,6 @@ public class IlpConditionHandlerImpl {
 
             // Parse JSON
             Transaction transaction = mapper.readValue(jsonBytes, Transaction.class);
-            logger.info("Decoded transaction: {}", transaction);
             return transaction;
 
         } catch (Exception ex) {
@@ -432,23 +419,15 @@ public class IlpConditionHandlerImpl {
     }
 
     private void logTransactionDetails(Transaction transaction) {
-        logger.info("Transaction details: {}", transaction);
-        if (transaction.getTransactionId() != null) logger.info("TransactionId: {}", transaction.getTransactionId());
-        if (transaction.getQuoteId() != null) logger.info("QuoteId: {}", transaction.getQuoteId());
+        if (transaction.getTransactionId() != null) logger.debug("TransactionId: {}", transaction.getTransactionId());
+        if (transaction.getQuoteId() != null) logger.debug("QuoteId: {}", transaction.getQuoteId());
         if (transaction.getAmount() != null) {
-            logger.info("Amount: {}, Currency: {}", transaction.getAmount().getAmount(), transaction.getAmount().getCurrency());
+            logger.debug("Amount: {}, Currency: {}", transaction.getAmount().getAmount(), transaction.getAmount().getCurrency());
         }
-        if (transaction.getPayer() != null && transaction.getPayer().getPartyIdInfo() != null) {
-            PartyIdInfo payer = transaction.getPayer().getPartyIdInfo();
-            logger.info("Payer: FspId={}, Type={}, Identifier={}", payer.getFspId(), payer.getPartyIdType(), payer.getPartyIdentifier());
-        }
-        if (transaction.getPayee() != null && transaction.getPayee().getPartyIdInfo() != null) {
-            PartyIdInfo payee = transaction.getPayee().getPartyIdInfo();
-            logger.info("Payee: FspId={}, Type={}, Identifier={}", payee.getFspId(), payee.getPartyIdType(), payee.getPartyIdentifier());
-        }
+        // payer and payee identifiers (MSISDNs) are personal data: not logged (PHEE-563)
         if (transaction.getTransactionType() != null) {
             TransactionType type = transaction.getTransactionType();
-            logger.info("TransactionType: Scenario={}, Initiator={}, InitiatorType={}",
+            logger.debug("TransactionType: Scenario={}, Initiator={}, InitiatorType={}",
                 type.getScenario(), type.getInitiator(), type.getInitiatorType());
         }
     }
