@@ -29,6 +29,8 @@ public class ZeebeVariables {
     public static final String QUOTE_SWITCH_REQUEST = "quoteSwitchRequest";
     public static final String QUOTE_SWITCH_REQUEST_AMOUNT = "quoteSwitchRequestAmount";
     public static final String SWITCH_TRANSFER_REQUEST = "switchTransferRequest";
+    /** The switch's raw transfer state, for logs and the Ops UI. BPMNs branch on {@link #TRANSFER_OUTCOME}. */
+    public static final String SWITCH_TRANSFER_STATE = "switchTransferState";
     public static final String TENANT_ID = "tenantId";
     public static final String TIMEOUT_QUOTE_RETRY_COUNT = "quoteRetryCount";
     public static final String TIMEOUT_TRANSFER_RETRY_COUNT = "transferRetryCount";
@@ -46,6 +48,9 @@ public class ZeebeVariables {
      * send-transfer-request.
      */
     public static final String TRANSFER_FINAL_QUERY_AT = "transferFinalQueryAt";
+    /** Switch-neutral outcome of a transfer: COMMITTED, REJECTED or PENDING. See TransferOutcome. */
+    public static final String TRANSFER_OUTCOME = "transferOutcome";
+    /** FSPIOP transfer state. Kept for flows that still read it; new flows use {@link #TRANSFER_OUTCOME}. */
     public static final String TRANSFER_STATE = "transferState";
     public static final String PAYEE_TENANT_ID = "payeeTenantId";
     /** The FSP the switch addressed an inbound party lookup to (its FSPIOP-Destination). */

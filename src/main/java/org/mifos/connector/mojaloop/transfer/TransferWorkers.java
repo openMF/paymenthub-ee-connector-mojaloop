@@ -34,6 +34,7 @@ import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.TRANSACTION_ID;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.TRANSFER_EXPIRATION;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.TRANSFER_FINAL_QUERY_AT;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeWorkers.WORKER_PAYEE_TRANSFER_RESPONSE;
+import static org.mifos.connector.mojaloop.zeebe.ZeebeWorkers.WORKER_QUERY_TRANSFER_STATUS;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeWorkers.WORKER_SEND_TRANSFER_REQUEST;
 
 @Component
@@ -56,6 +57,9 @@ public class TransferWorkers {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private TransferQueryTracker queryTracker;
 
     @Value(DfspIds.VALUE)
     private List<String> dfspids;
@@ -114,6 +118,8 @@ public class TransferWorkers {
                     .jobType(WORKER_SEND_TRANSFER_REQUEST + dfspid)
                     .handler((client, job) -> {
                         logger.info("Job '{}' started from process '{}' with key {}", job.getType(), job.getBpmnProcessId(), job.getKey());
+                        // The BPMN owns timeouts and retries (PHEE-476): this worker only submits the prepare,
+                        // and tells the BPMN the transfer's expiry and when its final status query is due.
                         Map<String, Object> variables = job.getVariablesAsMap();
                         // PHEE-476: the payer flow no longer resends the prepare, so nothing new reads this count. It is
                         // still kept up to date for instances started on the earlier BPMN, whose resend loop stops on it.
@@ -133,20 +139,56 @@ public class TransferWorkers {
                             exchange.getIn().setBody(variables.get(PAYEE_QUOTE_RESPONSE));
                             producerTemplate.send("direct:send-transfer", exchange);
                         } else {
-                            TransferSwitchResponseDTO response = new TransferSwitchResponseDTO();
-                            response.setTransferState(COMMITTED);
-                            exchange.getIn().setBody(response);
-                            exchange.getIn().setHeader(TRANSACTION_ID, transactionId);
-                            exchange.setProperty(CACHED_TRANSACTION_ID, transactionId);
-                            producerTemplate.send("direct:transfers-step4", exchange);
+                            sendSwitchDisabledAnswer(exchange, transactionId);
                         }
 
+                        // only what this worker sets: writing every job variable back could overwrite ones the flow
+                        // changed meanwhile, such as transfer-response's outcome
                         client.newCompleteCommand(job.getKey())
-                                .variables(variables)
+                                .variables(Map.of(
+                                        TIMEOUT_TRANSFER_RETRY_COUNT, variables.get(TIMEOUT_TRANSFER_RETRY_COUNT),
+                                        TRANSFER_EXPIRATION, variables.get(TRANSFER_EXPIRATION),
+                                        TRANSFER_FINAL_QUERY_AT, variables.get(TRANSFER_FINAL_QUERY_AT)))
                                 .send()
                                 ;
                     })
                     .name(WORKER_SEND_TRANSFER_REQUEST + dfspid)
+                    .maxJobsActive(workerMaxJobs)
+                    .open();
+
+            logger.info("## generating " + WORKER_QUERY_TRANSFER_STATUS + "{} zeebe worker", dfspid);
+            zeebeClient.newWorker()
+                    .jobType(WORKER_QUERY_TRANSFER_STATUS + dfspid)
+                    .handler((client, job) -> {
+                        logger.info("Job '{}' started from process '{}' with key {}", job.getType(), job.getBpmnProcessId(), job.getKey());
+                        // Sends the status query and completes: the answer arrives as the transfer-response message,
+                        // and "no answer" is the BPMN's timer.
+                        Map<String, Object> variables = job.getVariablesAsMap();
+
+                        Exchange exchange = new DefaultExchange(camelContext);
+                        Object transactionId = variables.get(TRANSACTION_ID);
+                        if (isMojaloopEnabled) {
+                            // before sending: the switch may answer before send() returns
+                            boolean afterExpiry = expiryPolicy.hasExpired((String) variables.get(TRANSFER_EXPIRATION));
+                            queryTracker.queryStarted((String) transactionId, afterExpiry);
+                            exchange.setProperty(TRANSACTION_ID, transactionId);
+                            // the query's own Date header, not the prepare's
+                            exchange.setProperty(ORIGIN_DATE, System.currentTimeMillis());
+                            exchange.getIn().setBody(variables.get(PAYEE_QUOTE_RESPONSE));
+                            producerTemplate.send("direct:query-transfer", exchange);
+                            if (exchange.getException() != null) {
+                                logger.error("Transfer status query for {} failed, the BPMN timer will decide: {}",
+                                        transactionId, exchange.getException().getMessage());
+                            }
+                        } else {
+                            sendSwitchDisabledAnswer(exchange, transactionId);
+                        }
+
+                        client.newCompleteCommand(job.getKey())
+                                .send()
+                                ;
+                    })
+                    .name(WORKER_QUERY_TRANSFER_STATUS + dfspid)
                     .maxJobsActive(workerMaxJobs)
                     .open();
         }
@@ -163,5 +205,19 @@ public class TransferWorkers {
             logger.warn("Could not read the quote's expiration: {}", e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * With mojaloop.enabled=false there is no switch: answer every transfer as committed. The fulfilment is a
+     * placeholder, present because a committed answer without one is not trusted (see TransferOutcome).
+     */
+    private void sendSwitchDisabledAnswer(Exchange exchange, Object transactionId) {
+        TransferSwitchResponseDTO response = new TransferSwitchResponseDTO();
+        response.setTransferState(COMMITTED);
+        response.setFulfilment("switch-disabled");
+        exchange.getIn().setBody(response);
+        exchange.getIn().setHeader(TRANSACTION_ID, transactionId);
+        exchange.setProperty(CACHED_TRANSACTION_ID, transactionId);
+        producerTemplate.send("direct:transfers-step4", exchange);
     }
 }

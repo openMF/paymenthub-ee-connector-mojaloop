@@ -203,6 +203,26 @@ public class TransferRoutes extends ErrorHandlerRouteBuilder {
                 .setProperty(ENDPOINT, simple("transfers/${exchangeProperty." + TRANSACTION_ID + "}"))
                 .to("direct:external-api-call");
 
+        // Status query (PHEE-477). The switch answers asynchronously with PUT /transfers/{id} or PUT .../error,
+        // which the routes above publish as transfer-response like the answer to the prepare.
+        from("direct:query-transfer")
+                .id("query-transfer")
+                .log(LoggingLevel.INFO, "######## PAYER -> SWITCH - transfer status query ${exchangeProperty."+TRANSACTION_ID+"}")
+                .setProperty(CLASS_TYPE, constant(QuoteSwitchResponseDTO.class))
+                .to("direct:body-unmarshling")
+                .process(exchange -> {
+                    QuoteSwitchResponseDTO quoteResponse = exchange.getIn().getBody(QuoteSwitchResponseDTO.class);
+                    Transaction transaction = ilpBuilder.parse(quoteResponse.getIlpPacket(), quoteResponse.getCondition()).getTransaction();
+                    // the prepare's transferId is the ILP transaction ID (see direct:send-transfer)
+                    exchange.setProperty(ENDPOINT, "/transfers/" + transaction.getTransactionId());
+                    mojaloopUtil.setTransferHeadersRequest(exchange, transaction);
+                    exchange.getIn().setBody(null);
+                })
+                .process(addTraceHeaderProcessor)
+                .setHeader(Exchange.HTTP_METHOD, constant("GET"))
+                .setProperty(HOST, simple("{{switch.transfers-host}}"))
+                .to("direct:external-api-call");
+
         from("direct:send-transfer")
                 .id("send-transfer")
                 .log(LoggingLevel.INFO, "######## PAYER -> SWITCH - transfer request ${exchangeProperty."+TRANSACTION_ID+"} - XFER STEP 1")

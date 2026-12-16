@@ -33,6 +33,7 @@ public class ZeebeWorkers {
     public static final String WORKER_PAYEE_QUOTE_RESPONSE = "payee-quote-response-";
     public static final String WORKER_PAYER_REQUEST_CONFIRM = "payer-request-confirm-";
     public static final String WORKER_PAYEE_TRANSFER_RESPONSE = "payee-transfer-response-";
+    public static final String WORKER_QUERY_TRANSFER_STATUS = "query-transfer-status-";
     public static final String WORKER_QUOTE = "quote-";
     public static final String WORKER_SEND_AUTH_CONFIRMATION = "send-auth-confirmation-";
     public static final String WORKER_SEND_AUTH_RESPONSE = "send-auth-response-";

@@ -42,7 +42,12 @@ class TransferExpiryPolicyTest {
     }
 
     @Test
-    void bpmnTimesAreReadableByFeel() {
-        assertThat(TransferExpiryPolicy.toBpmn(LocalDateTime.parse("2026-11-21T07:41:00"))).isEqualTo("2026-11-21T07:41:00.000+00:00");
+    void bpmnTimesRoundTripAndExpiryIsCheckedAgainstTheClock() {
+        String expiry = TransferExpiryPolicy.toBpmn(LocalDateTime.parse("2026-11-21T07:41:00"));
+        assertThat(expiry).isEqualTo("2026-11-21T07:41:00.000+00:00");
+
+        assertThat(policy(null, Clock.fixed(Instant.parse("2026-11-21T07:40:59Z"), ZoneOffset.UTC)).hasExpired(expiry)).isFalse();
+        assertThat(policy(null, Clock.fixed(Instant.parse("2026-11-21T07:41:00Z"), ZoneOffset.UTC)).hasExpired(expiry)).isTrue();
+        assertThat(policy(null).hasExpired(null)).isFalse();
     }
 }
