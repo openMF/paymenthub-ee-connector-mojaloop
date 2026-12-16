@@ -1,5 +1,6 @@
 package org.mifos.connector.mojaloop.transfer;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.camunda.zeebe.client.ZeebeClient;
 import org.apache.camel.Exchange;
 import org.apache.camel.Processor;
@@ -52,11 +53,7 @@ public class TransferResponseProcessor implements Processor {
         }
     }
 
-    /**
-     * @param openQuery the status query outstanding for this transfer, so that an error callback answering it can be
-     *        told from one answering the prepare
-     */
-    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     /** The FSPIOP error code in a {@code {"errorInformation":{"errorCode":...}}} body, or null. */
     static String errorCode(String errorBody) {
@@ -71,6 +68,10 @@ public class TransferResponseProcessor implements Processor {
         }
     }
 
+    /**
+     * @param openQuery the status query outstanding for this transfer, so that an error callback answering it can be
+     *        told from one answering the prepare
+     */
     static Map<String, Object> variablesFor(Exchange exchange, TransferQueryTracker.OpenQuery openQuery) {
         String transactionId = exchange.getProperty(CACHED_TRANSACTION_ID, String.class);
         Map<String, Object> variables = new HashMap<>();
