@@ -66,16 +66,20 @@ public class TransferRoutes extends ErrorHandlerRouteBuilder {
     private TransferResponseProcessor transferResponseProcessor;
 
     @Autowired
-    private InboundDuplicateGuard inboundDuplicateGuard;
-
-    @Autowired
     private TransferExpiryPolicy expiryPolicy;
 
     /** Exchange property: the expiry (UTC LocalDateTime) the prepare is sent with. */
     public static final String TRANSFER_EXPIRATION_UTC = "transferExpirationUtc";
 
-    public TransferRoutes(MojaloopProperties mojaloopProperties, SwitchProperties switchProperties) {
+    private final InboundDuplicateGuard inboundDuplicateGuard;
+
+    /** Exchange property: the inbound transfer's ILP packet has no key to correlate it to a payee workflow. */
+    static final String NO_CORRELATION_KEY = "inboundTransferNoCorrelationKey";
+
+    public TransferRoutes(MojaloopProperties mojaloopProperties, SwitchProperties switchProperties,
+            InboundDuplicateGuard inboundDuplicateGuard) {
         super.configure();
+        this.inboundDuplicateGuard = inboundDuplicateGuard;
         this.mojaPerfMode = mojaloopProperties.perfMode();
         this.mojaPerfRespDelay = mojaloopProperties.perfRespDelay();
         this.transferHost = switchProperties.transfersHost();
@@ -114,17 +118,24 @@ public class TransferRoutes extends ErrorHandlerRouteBuilder {
                                 variables.put("X-Transfer-Callback-Url", transferHost);
                             }
 
-                            // PHEE-565: correlated by the quoteId the ILP packet names, so only this transfer's own
-                            // quote workflow can take it; a repeat with the same transferId is refused while buffered
-                            String quoteId = ilp.getTransaction().getQuoteId();
-                            if (quoteId == null || quoteId.isBlank()) {
-                                logger.error("Transfer {} carries an ILP packet with no quoteId; no payee workflow can take it",
-                                        request.getTransferId());
-                            } else {
-                                inboundDuplicateGuard.publishTransfer(quoteId, request.getTransferId(), variables);
+                            // PHEE-565: a repeat of this transferId is refused, and with QUOTE_ID correlation only
+                            // this transfer's own quote workflow can take it
+                            InboundDuplicateGuard.Outcome outcome = inboundDuplicateGuard.publishTransfer(
+                                    ilp.getTransaction().getQuoteId(), transactionId, request.getTransferId(), variables);
+                            if (outcome == InboundDuplicateGuard.Outcome.NO_CORRELATION_KEY) {
+                                // tell the payer now, rather than leave its funds reserved until expiry
+                                exchange.setProperty(NO_CORRELATION_KEY, true);
+                                exchange.setProperty(TRANSACTION_ID, request.getTransferId());
+                                exchange.setProperty(ERROR_INFORMATION, objectMapper.writeValueAsString(Map.of("errorInformation",
+                                        Map.of("errorCode", "3100", "errorDescription",
+                                                "Generic validation error: the ILP packet doesn't identify the quote"))));
                             }
                         })
                     .endChoice()
+                .end()
+                .filter(exchangeProperty(NO_CORRELATION_KEY).isEqualTo(true))
+                    .setBody(exchangeProperty(SWITCH_TRANSFER_REQUEST))
+                    .to("direct:send-transfer-error-to-switch")
                 .end()
                 .log(LoggingLevel.INFO, "######## SWITCH -> PAYEE - forward transfer request ${exchangeProperty."+TRANSACTION_ID+"} - XFER STEP 2")
                 .setBody(constant(null))
