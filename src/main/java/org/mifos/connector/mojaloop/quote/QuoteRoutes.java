@@ -93,7 +93,8 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
      * The payee's receive amount and the fee and commission it is net of. They were hard-coded as 0.3 and 0.4 while
      * the receive amount used the AMS's real figures, so the answer didn't add up.
      * <p>
-     * Amount format: {@code ^([0]|([1-9][0-9]{0,17}))([.][0-9]{0,3}[1-9])?$}, so no trailing zeros.
+     * Amount format: {@code ^([0]|([1-9][0-9]{0,17}))([.][0-9]{0,3}[1-9])?$}, so no trailing zeros. A zero fee or
+     * commission is null (left out of the answer).
      */
     static PayeeCharges payeeCharges(MoneyData requestAmount, FspMoneyData fspFee, FspMoneyData fspCommission) {
         BigDecimal fee = (fspFee != null && fspFee.getAmount() != null ? fspFee.getAmount() : ZERO).stripTrailingZeros();
@@ -103,8 +104,11 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
         String commissionCurrency = fspCommission != null && fspCommission.getCurrency() != null ? fspCommission.getCurrency()
                 : requestAmount.getCurrency();
         BigDecimal receive = requestAmount.getAmountDecimal().subtract(fee).subtract(commission).stripTrailingZeros();
+        // A zero fee or commission is left out: both are optional in FSPIOP, and Mojaloop vNext Beta1 refuses an
+        // amount of "0" (fspiop-utils-lib FspiopValidator.currencyAndAmount)
         return new PayeeCharges(new MoneyData(receive.toPlainString(), requestAmount.getCurrency()),
-                new MoneyData(fee.toPlainString(), feeCurrency), new MoneyData(commission.toPlainString(), commissionCurrency));
+                fee.signum() == 0 ? null : new MoneyData(fee.toPlainString(), feeCurrency),
+                commission.signum() == 0 ? null : new MoneyData(commission.toPlainString(), commissionCurrency));
     }
 
     @Override

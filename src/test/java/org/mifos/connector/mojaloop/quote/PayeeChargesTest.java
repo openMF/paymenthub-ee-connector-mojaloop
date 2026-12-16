@@ -22,12 +22,15 @@ class PayeeChargesTest {
     }
 
     @Test
-    void noChargesIsZero_notTheOldHardCodedFigures() {
-        QuoteRoutes.PayeeCharges charges = QuoteRoutes.payeeCharges(new MoneyData("10.5", "USD"), null, null);
+    void noChargesAreLeftOut_notTheOldHardCodedFigures_norAZeroVNextRefuses() {
+        QuoteRoutes.PayeeCharges none = QuoteRoutes.payeeCharges(new MoneyData("10.5", "USD"), null, null);
+        QuoteRoutes.PayeeCharges zero = QuoteRoutes.payeeCharges(new MoneyData("10.5", "USD"),
+                new FspMoneyData(new BigDecimal("0.000000"), "USD"), new FspMoneyData(BigDecimal.ZERO, "USD"));
 
-        assertThat(charges.fee().getAmount()).isEqualTo("0");
-        assertThat(charges.commission().getAmount()).isEqualTo("0");
-        assertThat(charges.receiveAmount().getAmount()).isEqualTo("10.5");
-        assertThat(charges.commission().getCurrency()).isEqualTo("USD");
+        for (QuoteRoutes.PayeeCharges charges : new QuoteRoutes.PayeeCharges[] { none, zero }) {
+            assertThat(charges.fee()).isNull();
+            assertThat(charges.commission()).isNull();
+            assertThat(charges.receiveAmount().getAmount()).isEqualTo("10.5");
+        }
     }
 }
