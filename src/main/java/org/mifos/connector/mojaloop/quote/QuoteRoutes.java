@@ -91,7 +91,7 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
     record PayeeCharges(MoneyData receiveAmount, MoneyData fee, MoneyData commission) {}
 
     /**
-     * The payee's receive amount and the fee and commission it is net of. They were hard-coded as 0.3 and 0.4 while
+     * The payee's receive amount: the amount less the payee FSP's fee, plus its commission (FSPIOP v1.1 Listing 11). They were hard-coded as 0.3 and 0.4 while
      * the receive amount used the AMS's real figures, so the answer didn't add up.
      * <p>
      * Amount format: {@code ^([0]|([1-9][0-9]{0,17}))([.][0-9]{0,3}[1-9])?$}, so no trailing zeros. A zero fee or
@@ -106,10 +106,12 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
                 .setScale(4, RoundingMode.HALF_EVEN).stripTrailingZeros();
         String commissionCurrency = fspCommission != null && fspCommission.getCurrency() != null ? fspCommission.getCurrency()
                 : requestAmount.getCurrency();
-        BigDecimal receive = requestAmount.getAmountDecimal().subtract(fee).subtract(commission).stripTrailingZeros();
+        // FSPIOP v1.1 Listing 11: Payee Receive Amount = Transfer Amount - Payee FSP Fee + Payee FSP Commission. The
+        // commission is paid by the payee FSP to the payer FSP, so it is added back (it was subtracted)
+        BigDecimal receive = requestAmount.getAmountDecimal().subtract(fee).add(commission).stripTrailingZeros();
         if (receive.signum() < 0) {
             // a negative amount breaks the FSPIOP pattern and the switch refuses the answer; say why here instead
-            throw new IllegalArgumentException("The payee's fee and commission exceed the quoted amount");
+            throw new IllegalArgumentException("The payee's fee exceeds the quoted amount and commission");
         }
         // A zero fee or commission is left out: both are optional in FSPIOP, and Mojaloop vNext Beta1 refuses an
         // amount of "0" (fspiop-utils-lib FspiopValidator.currencyAndAmount)

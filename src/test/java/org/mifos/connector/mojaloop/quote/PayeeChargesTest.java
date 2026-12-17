@@ -11,13 +11,14 @@ import org.mifos.connector.common.mojaloop.dto.MoneyData;
 class PayeeChargesTest {
 
     @Test
-    void theAnswerCarriesTheAmsFeeAndCommission_andTheReceiveAmountIsNetOfThem() {
+    void theAnswerCarriesTheAmsFeeAndCommission_andTheReceiveAmountFollowsListing11() {
         QuoteRoutes.PayeeCharges charges = QuoteRoutes.payeeCharges(new MoneyData("100", "USD"),
                 new FspMoneyData(new BigDecimal("1.50"), "USD"), new FspMoneyData(new BigDecimal("0.25"), "USD"));
 
         assertThat(charges.fee().getAmount()).isEqualTo("1.5");
         assertThat(charges.commission().getAmount()).isEqualTo("0.25");
-        assertThat(charges.receiveAmount().getAmount()).isEqualTo("98.25");
+        // FSPIOP v1.1 Listing 11: transfer amount - payee FSP fee + payee FSP commission
+        assertThat(charges.receiveAmount().getAmount()).isEqualTo("98.75");
         assertThat(charges.fee().getCurrency()).isEqualTo("USD");
     }
 
