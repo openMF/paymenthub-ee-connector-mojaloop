@@ -96,8 +96,9 @@ public class IlpConditionHandlerImpl {
         // Validate ILP address
         // Ensures address matches g.<fspId>.<party id type>.<identifier>
         if (ilpAddress == null || ilpAddress.trim().isEmpty() || !ILP_ADDRESS_PATTERN.matcher(ilpAddress).matches()) {
-            logger.error("Invalid ILP address: {}", ilpAddress);
-            throw new IllegalArgumentException("Invalid ILP address format: " + ilpAddress);
+            // the address ends in the party's identifier (an MSISDN): not logged or put in the message (PHEE-563 review)
+            logger.error("Invalid ILP address");
+            throw new IllegalArgumentException("Invalid ILP address format");
         }
         // Adding ILP address
         byte[] addressBytes = ilpAddress.getBytes(StandardCharsets.UTF_8);
@@ -122,7 +123,7 @@ public class IlpConditionHandlerImpl {
             notificationJson = mapper.writeValueAsString(transaction);
             mapper.readTree(notificationJson); // Validate JSON
         } catch (Exception e) {
-            logger.error("Invalid JSON for transaction: {}", transaction, e);
+            logger.error("Invalid JSON for transaction: {}", e.getClass().getSimpleName());
             throw new IOException("Failed to serialize transaction to valid JSON", e);
         }
         // Adding JSON data (Base64-encoded)
@@ -360,7 +361,7 @@ public class IlpConditionHandlerImpl {
             try {
                 jsonBytes = Base64.getDecoder().decode(dataBytes);
             } catch (IllegalArgumentException e) {
-                logger.error("Failed to decode Base64 data: {}", toHexString(dataBytes), e);
+                logger.error("Failed to decode Base64 data ({} bytes)", dataBytes == null ? 0 : dataBytes.length);
                 throw new IOException("Invalid Base64 data in ILP packet", e);
             }
 
@@ -382,7 +383,7 @@ public class IlpConditionHandlerImpl {
             return transaction;
 
         } catch (Exception ex) {
-            logger.error("Error decoding ILP packet: {}", ilpPacket, ex);
+            logger.error("Error decoding ILP packet: {}", ex.getClass().getSimpleName());
             return null;
         }
     }

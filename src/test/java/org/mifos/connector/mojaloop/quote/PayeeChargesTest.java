@@ -33,4 +33,15 @@ class PayeeChargesTest {
             assertThat(charges.receiveAmount().getAmount()).isEqualTo("10.5");
         }
     }
+
+    @Test
+    void chargesAreRoundedToFourDecimalsAndCantExceedTheAmount() {
+        QuoteRoutes.PayeeCharges charges = QuoteRoutes.payeeCharges(new MoneyData("10", "USD"),
+                new FspMoneyData(new BigDecimal("0.123456"), "USD"), null);
+        assertThat(charges.fee().getAmount()).isEqualTo("0.1235");
+        assertThat(charges.receiveAmount().getAmount()).isEqualTo("9.8765");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> QuoteRoutes.payeeCharges(new MoneyData("1", "USD"),
+                new FspMoneyData(new BigDecimal("2"), "USD"), null)).isInstanceOf(IllegalArgumentException.class);
+    }
 }

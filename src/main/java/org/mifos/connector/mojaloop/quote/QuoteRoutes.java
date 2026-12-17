@@ -32,6 +32,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import static java.math.BigDecimal.ZERO;
 import static org.mifos.connector.common.mojaloop.type.MojaloopHeaders.FSPIOP_DESTINATION;
@@ -97,13 +98,19 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
      * commission is null (left out of the answer).
      */
     static PayeeCharges payeeCharges(MoneyData requestAmount, FspMoneyData fspFee, FspMoneyData fspCommission) {
-        BigDecimal fee = (fspFee != null && fspFee.getAmount() != null ? fspFee.getAmount() : ZERO).stripTrailingZeros();
+        // at most 4 decimals, the FSPIOP amount pattern: Fineract keeps 6 (PHEE-563 review)
+        BigDecimal fee = (fspFee != null && fspFee.getAmount() != null ? fspFee.getAmount() : ZERO).setScale(4, RoundingMode.HALF_EVEN)
+                .stripTrailingZeros();
         String feeCurrency = fspFee != null && fspFee.getCurrency() != null ? fspFee.getCurrency() : requestAmount.getCurrency();
         BigDecimal commission = (fspCommission != null && fspCommission.getAmount() != null ? fspCommission.getAmount() : ZERO)
-                .stripTrailingZeros();
+                .setScale(4, RoundingMode.HALF_EVEN).stripTrailingZeros();
         String commissionCurrency = fspCommission != null && fspCommission.getCurrency() != null ? fspCommission.getCurrency()
                 : requestAmount.getCurrency();
         BigDecimal receive = requestAmount.getAmountDecimal().subtract(fee).subtract(commission).stripTrailingZeros();
+        if (receive.signum() < 0) {
+            // a negative amount breaks the FSPIOP pattern and the switch refuses the answer; say why here instead
+            throw new IllegalArgumentException("The payee's fee and commission exceed the quoted amount");
+        }
         // A zero fee or commission is left out: both are optional in FSPIOP, and Mojaloop vNext Beta1 refuses an
         // amount of "0" (fspiop-utils-lib FspiopValidator.currencyAndAmount)
         return new PayeeCharges(new MoneyData(receive.toPlainString(), requestAmount.getCurrency()),
