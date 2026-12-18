@@ -28,7 +28,7 @@ class ShippedConfigBindsTest {
 
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties({ BpmnFlowProperties.class, ConnectorCamelProperties.class, ConnectorProperties.class,
-            ExpiryProperties.class, MojaloopProperties.class, SwitchProperties.class, ZeebeProperties.class })
+            ExpiryProperties.class, InboundProperties.class, MojaloopProperties.class, SwitchProperties.class, ZeebeProperties.class })
     static class AllRecords {}
 
     @Configuration(proxyBeanMethods = false)

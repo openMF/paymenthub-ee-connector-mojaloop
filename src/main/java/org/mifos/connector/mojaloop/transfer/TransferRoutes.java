@@ -16,6 +16,7 @@ import org.mifos.connector.mojaloop.config.MojaloopProperties;
 import org.mifos.connector.mojaloop.config.SwitchProperties;
 import org.mifos.connector.mojaloop.ilp.Ilp;
 import org.mifos.connector.mojaloop.ilp.IlpBuilder;
+import org.mifos.connector.mojaloop.inbound.InboundDuplicateGuard;
 import org.mifos.connector.mojaloop.util.MojaloopUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -25,7 +26,6 @@ import java.util.Map;
 import static org.mifos.connector.common.mojaloop.type.MojaloopHeaders.FSPIOP_DESTINATION;
 import static org.mifos.connector.common.mojaloop.type.MojaloopHeaders.FSPIOP_SOURCE;
 import static org.mifos.connector.mojaloop.camel.config.CamelProperties.*;
-import static org.mifos.connector.mojaloop.zeebe.ZeebeMessages.TRANSFER_MESSAGE;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.CHANNEL_REQUEST;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.ERROR_INFORMATION;
 import static org.mifos.connector.mojaloop.zeebe.ZeebeVariables.SWITCH_TRANSFER_REQUEST;
@@ -71,8 +71,15 @@ public class TransferRoutes extends ErrorHandlerRouteBuilder {
     /** Exchange property: the expiry (UTC LocalDateTime) the prepare is sent with. */
     public static final String TRANSFER_EXPIRATION_UTC = "transferExpirationUtc";
 
-    public TransferRoutes(MojaloopProperties mojaloopProperties, SwitchProperties switchProperties) {
+    private final InboundDuplicateGuard inboundDuplicateGuard;
+
+    /** Exchange property: the inbound transfer's ILP packet has no key to correlate it to a payee workflow. */
+    static final String NO_CORRELATION_KEY = "inboundTransferNoCorrelationKey";
+
+    public TransferRoutes(MojaloopProperties mojaloopProperties, SwitchProperties switchProperties,
+            InboundDuplicateGuard inboundDuplicateGuard) {
         super.configure();
+        this.inboundDuplicateGuard = inboundDuplicateGuard;
         this.mojaPerfMode = mojaloopProperties.perfMode();
         this.mojaPerfRespDelay = mojaloopProperties.perfRespDelay();
         this.transferHost = switchProperties.transfersHost();
@@ -111,14 +118,24 @@ public class TransferRoutes extends ErrorHandlerRouteBuilder {
                                 variables.put("X-Transfer-Callback-Url", transferHost);
                             }
 
-                            zeebeClient.newPublishMessageCommand()
-                                    .messageName(TRANSFER_MESSAGE)
-                                    .correlationKey(transactionId)
-                                    .variables(variables)
-                                    .send()
-                                    ;
+                            // PHEE-565: a repeat of this transferId is refused, and with QUOTE_ID correlation only
+                            // this transfer's own quote workflow can take it
+                            InboundDuplicateGuard.Outcome outcome = inboundDuplicateGuard.publishTransfer(
+                                    ilp.getTransaction().getQuoteId(), transactionId, request.getTransferId(), variables);
+                            if (outcome == InboundDuplicateGuard.Outcome.NO_CORRELATION_KEY) {
+                                // tell the payer now, rather than leave its funds reserved until expiry
+                                exchange.setProperty(NO_CORRELATION_KEY, true);
+                                exchange.setProperty(TRANSACTION_ID, request.getTransferId());
+                                exchange.setProperty(ERROR_INFORMATION, objectMapper.writeValueAsString(Map.of("errorInformation",
+                                        Map.of("errorCode", "3100", "errorDescription",
+                                                "Generic validation error: the ILP packet doesn't identify the quote"))));
+                            }
                         })
                     .endChoice()
+                .end()
+                .filter(exchangeProperty(NO_CORRELATION_KEY).isEqualTo(true))
+                    .setBody(exchangeProperty(SWITCH_TRANSFER_REQUEST))
+                    .to("direct:send-transfer-error-to-switch")
                 .end()
                 .log(LoggingLevel.INFO, "######## SWITCH -> PAYEE - forward transfer request ${exchangeProperty."+TRANSACTION_ID+"} - XFER STEP 2")
                 .setBody(constant(null))

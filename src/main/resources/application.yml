@@ -51,6 +51,12 @@ mojaloop:
     # transfer: 60s
     final-query-grace: 30s
     quote: 1h
+  # PHEE-565: how an inbound transfer reaches its payee workflow. transfer-correlation must match the payee BPMN's
+  # transfer-message subscription: QUOTE_ID (=quoteId; only the transfer's own quote's workflow can take it) or
+  # TRANSACTION_ID (=transactionId; the BPMNs before PHEE-565). A repeated transferId is refused for transfer-message-ttl.
+  inbound:
+    transfer-correlation: ${MOJALOOP_INBOUND_TRANSFER_CORRELATION:TRANSACTION_ID}
+    transfer-message-ttl: 1h
 
 switch:
   quotes-host: http://fspiop-api-svc.vnext.svc.cluster.local:4000
