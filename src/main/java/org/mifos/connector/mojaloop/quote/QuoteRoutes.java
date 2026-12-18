@@ -32,6 +32,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import static java.math.BigDecimal.ZERO;
 import static org.mifos.connector.common.mojaloop.type.MojaloopHeaders.FSPIOP_DESTINATION;
@@ -84,6 +85,39 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
         this.mojaPerfRespDelay = mojaloopProperties.perfRespDelay();
         this.quoteFlow = bpmnFlows.quote();
         this.quoteHost = switchProperties.quotesHost();
+    }
+
+    /** What the payee's quote answer charges, from the AMS's local quote (PHEE-563). */
+    record PayeeCharges(MoneyData receiveAmount, MoneyData fee, MoneyData commission) {}
+
+    /**
+     * The payee's receive amount: the amount less the payee FSP's fee, plus its commission (FSPIOP v1.1 Listing 11). They were hard-coded as 0.3 and 0.4 while
+     * the receive amount used the AMS's real figures, so the answer didn't add up.
+     * <p>
+     * Amount format: {@code ^([0]|([1-9][0-9]{0,17}))([.][0-9]{0,3}[1-9])?$}, so no trailing zeros. A zero fee or
+     * commission is null (left out of the answer).
+     */
+    static PayeeCharges payeeCharges(MoneyData requestAmount, FspMoneyData fspFee, FspMoneyData fspCommission) {
+        // at most 4 decimals, the FSPIOP amount pattern: Fineract keeps 6 (PHEE-563 review)
+        BigDecimal fee = (fspFee != null && fspFee.getAmount() != null ? fspFee.getAmount() : ZERO).setScale(4, RoundingMode.HALF_EVEN)
+                .stripTrailingZeros();
+        String feeCurrency = fspFee != null && fspFee.getCurrency() != null ? fspFee.getCurrency() : requestAmount.getCurrency();
+        BigDecimal commission = (fspCommission != null && fspCommission.getAmount() != null ? fspCommission.getAmount() : ZERO)
+                .setScale(4, RoundingMode.HALF_EVEN).stripTrailingZeros();
+        String commissionCurrency = fspCommission != null && fspCommission.getCurrency() != null ? fspCommission.getCurrency()
+                : requestAmount.getCurrency();
+        // FSPIOP v1.1 Listing 11: Payee Receive Amount = Transfer Amount - Payee FSP Fee + Payee FSP Commission. The
+        // commission is paid by the payee FSP to the payer FSP, so it is added back (it was subtracted)
+        BigDecimal receive = requestAmount.getAmountDecimal().subtract(fee).add(commission).stripTrailingZeros();
+        if (receive.signum() < 0) {
+            // a negative amount breaks the FSPIOP pattern and the switch refuses the answer; say why here instead
+            throw new IllegalArgumentException("The payee's fee exceeds the quoted amount and commission");
+        }
+        // A zero fee or commission is left out: both are optional in FSPIOP, and Mojaloop vNext Beta1 refuses an
+        // amount of "0" (fspiop-utils-lib FspiopValidator.currencyAndAmount)
+        return new PayeeCharges(new MoneyData(receive.toPlainString(), requestAmount.getCurrency()),
+                fee.signum() == 0 ? null : new MoneyData(fee.toPlainString(), feeCurrency),
+                commission.signum() == 0 ? null : new MoneyData(commission.toPlainString(), commissionCurrency));
     }
 
     @Override
@@ -223,18 +257,12 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
                     FspMoneyData fspFee = localQuoteResponse.getFspFee();
                     FspMoneyData fspCommission = localQuoteResponse.getFspCommission();
 
-                    // amount format: ^([0]|([1-9][0-9]{0,17}))([.][0-9]{0,3}[1-9])?$
-                    BigDecimal fspFeeAmount = (fspFee != null ? fspFee.getAmount() : ZERO).stripTrailingZeros();
-                    String fspFeeCurrency = fspFee != null ? fspFee.getCurrency() : requestAmount.getCurrency();
-                    BigDecimal fspCommissionAmount = (fspCommission != null ? fspCommission.getAmount() : ZERO).stripTrailingZeros();
-                    String fspCommissionCurrency = fspCommission != null ? fspCommission.getCurrency() : requestAmount.getCurrency();
-
+                    PayeeCharges charges = payeeCharges(requestAmount, fspFee, fspCommission);
                     QuoteSwitchResponseDTO response = new QuoteSwitchResponseDTO(
                             requestAmount,
-                            new MoneyData(requestAmount.getAmountDecimal().subtract(fspFeeAmount).subtract(fspCommissionAmount).stripTrailingZeros().toPlainString(),
-                                    requestAmount.getCurrency()),
-                            new MoneyData(new BigDecimal("0.3"), fspFeeCurrency),
-                            new MoneyData(new BigDecimal("0.4"), fspCommissionCurrency),
+                            charges.receiveAmount(),
+                            charges.fee(),
+                            charges.commission(),
                             expiryPolicy.quoteExpiration(),
                             null,
                             ilp.getPacket(),
@@ -247,7 +275,8 @@ public class QuoteRoutes extends ErrorHandlerRouteBuilder {
                     mojaloopUtil.setQuoteHeadersResponse(exchange, request);
                 })
                 .process(pojoToString)
-                .log(LoggingLevel.INFO, "Quote response from payee: ${body}")
+                // the body carries the ILP packet, which holds both parties' identifiers (PHEE-563)
+                .log(LoggingLevel.DEBUG, "Quote response from payee for quote ${exchangeProperty." + QUOTE_ID + "}")
                 .setHeader(Exchange.HTTP_METHOD, constant("PUT"))
                 .setProperty(ENDPOINT, simple("/quotes/${exchangeProperty." + QUOTE_ID + "}"))
                 .to("direct:external-api-call");
